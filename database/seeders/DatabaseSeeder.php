@@ -12,6 +12,8 @@ class DatabaseSeeder extends Seeder
             AdminSeeder::class,
             SettingSeeder::class,
             TenantSeeder::class,
+            OrganizationSeeder::class,
+            AgentTemplateSeeder::class,
             ExampleSeeder::class,
         ]);
     }

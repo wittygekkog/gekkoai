@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Operations;
 
 use App\Models\Admin;
+use App\Models\Agent;
 use App\Models\AiApproval;
 use App\Models\AiClarification;
 use App\Models\AiConversation;
@@ -16,6 +17,7 @@ use App\Models\AiOperationStep;
 use App\Models\Tenant;
 use App\Models\TenantOperation;
 use App\Services\AccessService;
+use App\Services\Agents\ExecutionPolicyService;
 use App\Services\Ai\AnalysisResult;
 use App\Services\Ai\ConfidenceEvaluator;
 use App\Services\Ai\InstructionAnalyzer;
@@ -41,7 +43,7 @@ final class InstructionPipeline
     public function __construct(
         private readonly InstructionAnalyzer $analyzer,
         private readonly ConfidenceEvaluator $confidence,
-        private readonly ExecutionPolicy $policy,
+        private readonly ExecutionPolicyService $policy,
         private readonly OperationStateMachine $states,
         private readonly ConnectorGateway $gateway,
         private readonly AccessService $access,
@@ -59,6 +61,18 @@ final class InstructionPipeline
         $instruction = trim($instruction);
         if ($instruction === '' && $structured === []) {
             abort(422, 'Enter an instruction.');
+        }
+
+        // Bound agents must be active before any new execution starts.
+        $boundAgent = null;
+        if (is_string($conversation->agent_id) && $conversation->agent_id !== '') {
+            $boundAgent = Agent::query()->with(['organization', 'tenant'])->find($conversation->agent_id);
+            if (! $boundAgent instanceof Agent || ! $boundAgent->canAcceptNewExecutions()) {
+                abort(403, 'The selected agent is disabled, paused, or under emergency stop.');
+            }
+            if ($boundAgent->tenant_id !== null && $boundAgent->tenant_id !== $conversation->tenant_id) {
+                abort(403, 'The selected agent is not authorized for this business unit.');
+            }
         }
 
         $readyId = DB::transaction(function () use ($conversation, $admin, $instruction, $structured): ?string {
@@ -163,9 +177,18 @@ final class InstructionPipeline
                 return null;
             }
 
-            $decision = $this->policy->decide($admin, $conversation->tenant, $analysis, $meta, $score);
-            if (! $decision['authorized']) {
-                $this->escalate($draft, $conversation, $admin, 'unauthorized', 'You are not allowed to run this operation.');
+            $agent = $draft->agent_id
+                ? Agent::query()->with(['organization', 'tenant', 'toolAssignments'])->find($draft->agent_id)
+                : null;
+            $decision = $this->policy->decide($admin, $conversation->tenant, $analysis, $meta, $score, $agent);
+            if (! $decision['authorized'] || ($decision['decision'] ?? null) === 'DENY') {
+                $this->escalate(
+                    $draft,
+                    $conversation,
+                    $admin,
+                    'unauthorized',
+                    (string) ($decision['deny_reason'] ?? 'You are not allowed to run this operation.'),
+                );
 
                 return null;
             }
@@ -536,6 +559,11 @@ final class InstructionPipeline
         $request->tenant_id = $conversation->tenant_id;
         $request->conversation_id = $conversation->id;
         $request->initiated_by = $admin->id;
+        $request->agent_id = $conversation->agent_id;
+        if (is_string($conversation->agent_id) && $conversation->agent_id !== '') {
+            $agent = Agent::query()->find($conversation->agent_id);
+            $request->autonomy_level_snapshot = $agent?->autonomy_level;
+        }
         $request->original_instruction = $instruction;
         $request->status = 'received';
         $request->correlation_id = (string) Str::uuid();

@@ -1,6 +1,8 @@
 <?php
 
 use App\Http\Controllers\Admin\AccessController;
+use App\Http\Controllers\Admin\AgentController;
+use App\Http\Controllers\Admin\AgentTemplateController;
 use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\DeployController;
 use App\Http\Controllers\Admin\KnowledgeController;
@@ -95,6 +97,42 @@ Route::middleware(['auth:admin', 'admin.active', 'password.changed'])->group(fun
     Route::get('/admin/access/{admin}/edit', [AccessController::class, 'edit'])->name('admin.access.edit');
     Route::patch('/admin/access/{admin}', [AccessController::class, 'update'])->name('admin.access.update');
     Route::delete('/admin/access/{admin}', [AccessController::class, 'destroy'])->name('admin.access.destroy');
+
+    Route::middleware('agents.enabled')->group(function (): void {
+        Route::get('/admin/agents', [AgentController::class, 'index'])->name('admin.agents.index');
+        Route::get('/admin/agents/create', [AgentController::class, 'create'])->name('admin.agents.create');
+        Route::post('/admin/agents', [AgentController::class, 'store'])->name('admin.agents.store');
+        Route::get('/admin/agents/{agent}', [AgentController::class, 'show'])->name('admin.agents.show');
+        Route::get('/admin/agents/{agent}/edit', [AgentController::class, 'edit'])->name('admin.agents.edit');
+        Route::patch('/admin/agents/{agent}', [AgentController::class, 'update'])->name('admin.agents.update');
+        Route::get('/admin/agents/{agent}/configuration', [AgentController::class, 'configuration'])->name('admin.agents.configuration');
+        Route::get('/admin/agents/{agent}/permissions', [AgentController::class, 'permissions'])->name('admin.agents.permissions');
+        Route::post('/admin/agents/{agent}/permissions', [AgentController::class, 'updatePermissions'])->name('admin.agents.permissions.update');
+        Route::get('/admin/agents/{agent}/tools', [AgentController::class, 'tools'])->name('admin.agents.tools');
+        Route::post('/admin/agents/{agent}/tools', [AgentController::class, 'updateTools'])->name('admin.agents.tools.update');
+        Route::get('/admin/agents/{agent}/knowledge', [AgentController::class, 'knowledge'])->name('admin.agents.knowledge');
+        Route::post('/admin/agents/{agent}/knowledge', [AgentController::class, 'updateKnowledge'])->name('admin.agents.knowledge.update');
+        Route::get('/admin/agents/{agent}/schedules', [AgentController::class, 'schedules'])->name('admin.agents.schedules');
+        Route::get('/admin/agents/{agent}/tasks', [AgentController::class, 'tasks'])->name('admin.agents.tasks');
+        Route::get('/admin/agents/{agent}/conversations', [AgentController::class, 'conversations'])->name('admin.agents.conversations');
+        Route::get('/admin/agents/{agent}/performance', [AgentController::class, 'performance'])->name('admin.agents.performance');
+        Route::get('/admin/agents/{agent}/logs', [AgentController::class, 'logs'])->name('admin.agents.logs');
+        Route::get('/admin/agents/{agent}/test', [AgentController::class, 'test'])->name('admin.agents.test');
+        Route::post('/admin/agents/{agent}/activate', [AgentController::class, 'activate'])->name('admin.agents.activate');
+        Route::post('/admin/agents/{agent}/pause', [AgentController::class, 'pause'])->name('admin.agents.pause');
+        Route::post('/admin/agents/{agent}/resume', [AgentController::class, 'resume'])->name('admin.agents.resume');
+        Route::post('/admin/agents/{agent}/disable', [AgentController::class, 'disable'])->name('admin.agents.disable');
+        Route::post('/admin/agents/{agent}/emergency-stop', [AgentController::class, 'emergencyStop'])->name('admin.agents.emergency-stop');
+        Route::post('/admin/agents/{agent}/duplicate', [AgentController::class, 'duplicate'])->name('admin.agents.duplicate');
+        Route::post('/admin/agents/{agent}/upgrade-template', [AgentController::class, 'upgradeTemplate'])->name('admin.agents.upgrade-template');
+        Route::post('/admin/agents/{agent}/versions/{version}/restore', [AgentController::class, 'restoreVersion'])->name('admin.agents.restore-version');
+
+        Route::get('/admin/agent-templates', [AgentTemplateController::class, 'index'])->name('admin.agent-templates.index');
+        Route::get('/admin/agent-templates/create', [AgentTemplateController::class, 'create'])->name('admin.agent-templates.create');
+        Route::post('/admin/agent-templates', [AgentTemplateController::class, 'store'])->name('admin.agent-templates.store');
+        Route::get('/admin/agent-templates/{template}/edit', [AgentTemplateController::class, 'edit'])->name('admin.agent-templates.edit');
+        Route::patch('/admin/agent-templates/{template}', [AgentTemplateController::class, 'update'])->name('admin.agent-templates.update');
+    });
 });
 
 Route::middleware(['auth:admin', 'admin.active', 'password.changed', 'superadmin'])->group(function (): void {

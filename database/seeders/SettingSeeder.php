@@ -18,6 +18,8 @@ class SettingSeeder extends Seeder
             ['setting_slug' => 'ai-auto-execution-enabled', 'setting_name' => 'Automatic writes', 'setting_value' => '0', 'setting_group' => 'ai', 'input_type' => 'boolean', 'help_text' => 'Leave off until calibration and approval policy allow automatic writes.', 'sort_order' => 50],
             ['setting_slug' => 'ai-min-auto-confidence', 'setting_name' => 'Minimum automatic confidence', 'setting_value' => '0.90', 'setting_group' => 'ai', 'input_type' => 'number', 'help_text' => 'Platform floor for automatic writes. Uncalibrated scores cannot reach this.', 'sort_order' => 60],
             ['setting_slug' => 'ai-max-clarification-rounds', 'setting_name' => 'Clarification rounds', 'setting_value' => '3', 'setting_group' => 'ai', 'input_type' => 'number', 'help_text' => 'Unanswered clarification stops after this many rounds and escalates.', 'sort_order' => 70],
+            ['setting_slug' => 'agents-enabled', 'setting_name' => 'Agent management module', 'setting_value' => '0', 'setting_group' => 'ai', 'input_type' => 'boolean', 'help_text' => 'Feature flag for /admin/agents and /admin/agent-templates. Leave off until Phase 1 is reviewed.', 'sort_order' => 80],
+            ['setting_slug' => 'agents-llm-enabled', 'setting_name' => 'LLM analyzer via Python service', 'setting_value' => '0', 'setting_group' => 'ai', 'input_type' => 'boolean', 'help_text' => 'When on, Laravel may call the Python AI microservice. Deterministic analyzer remains the fallback.', 'sort_order' => 90],
         ];
 
         foreach ($settings as $setting) {

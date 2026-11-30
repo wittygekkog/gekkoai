@@ -3,6 +3,8 @@
 namespace App\Providers;
 
 use App\Models\Admin;
+use App\Models\Agent;
+use App\Policies\AgentPolicy;
 use App\Services\Connectors\OperationCatalog;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
@@ -44,6 +46,7 @@ class AppServiceProvider extends ServiceProvider
         });
 
         Gate::define('settings.manage', fn (Admin $admin): bool => $admin->isSuperAdmin());
+        Gate::policy(Agent::class, AgentPolicy::class);
 
         $registry = $this->app->make(OperationRegistry::class);
         foreach (OperationCatalog::definitions() as $definition) {

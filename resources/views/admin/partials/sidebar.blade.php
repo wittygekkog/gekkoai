@@ -87,6 +87,14 @@
                 <i class="bi bi-plug"></i> SBU Connectors
             </a>
             <div class="gk-nav-section">Intelligence</div>
+            @if (agentsEnabled())
+                <a href="{{ route('admin.agents.index') }}" class="{{ $linkActive('admin.agents.*') }}" @if(request()->routeIs('admin.agents.*')) aria-current="page" @endif>
+                    <i class="bi bi-robot"></i> Agents
+                </a>
+                <a href="{{ route('admin.agent-templates.index') }}" class="{{ $linkActive('admin.agent-templates.*') }}" @if(request()->routeIs('admin.agent-templates.*')) aria-current="page" @endif>
+                    <i class="bi bi-copy"></i> Agent Templates
+                </a>
+            @endif
             <a href="{{ route('admin.models.index') }}" class="{{ $linkActive('admin.models.*') }}" @if(request()->routeIs('admin.models.*')) aria-current="page" @endif>
                 <i class="bi bi-cpu"></i> AI Models
             </a>

@@ -32,3 +32,9 @@ function clearSettingsCache(): void
 {
     Cache::forget('settings.map');
 }
+
+/** Feature flag for the Agent Management module (Phase 1+). */
+function agentsEnabled(): bool
+{
+    return getSetting('agents-enabled', '0') === '1';
+}

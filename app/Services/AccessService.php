@@ -19,9 +19,9 @@ final class AccessService
     /** @var array<string, list<string>> */
     private const ROLES = [
         'sbu_administrator' => ['*'],
-        'sbu_operator' => ['tenants.view', 'ai.chat.use', 'ai.operations.execute', 'ai.operations.retry', 'ai.audit.view'],
-        'sbu_viewer' => ['tenants.view', 'ai.audit.view'],
-        'human_reviewer' => ['tenants.view', 'ai.chat.use', 'ai.operations.approve', 'ai.operations.reject', 'ai.memory.review', 'ai.audit.view', 'ai.escalations.resolve'],
+        'sbu_operator' => ['tenants.view', 'ai.chat.use', 'ai.operations.execute', 'ai.operations.retry', 'ai.audit.view', 'ai.agents.view'],
+        'sbu_viewer' => ['tenants.view', 'ai.audit.view', 'ai.agents.view'],
+        'human_reviewer' => ['tenants.view', 'ai.chat.use', 'ai.operations.approve', 'ai.operations.reject', 'ai.memory.review', 'ai.audit.view', 'ai.escalations.resolve', 'ai.agents.view'],
     ];
 
     public function allows(Admin $admin, Tenant $tenant, string $permission): bool
@@ -119,6 +119,8 @@ final class AccessService
             'ai.memory.manage',
             'ai.escalations.resolve',
             'ai.connectors.manage',
+            'ai.agents.view',
+            'ai.agents.manage',
         ];
     }
 

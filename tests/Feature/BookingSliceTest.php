@@ -16,16 +16,20 @@ class BookingSliceTest extends PlatformTestCase
         $this->post('/admin/workspace', ['tenant_id' => $tenant->id])->assertRedirect();
         $conversation = $tenant->conversations()->firstOrFail();
 
+        // Explicit ISO dates avoid year-rollover flakiness when month/day instructions fall in the past.
+        $arrival = '2027-12-15';
+        $departure = '2027-12-17';
+
         $this->post('/admin/workspace/'.$conversation->id.'/messages', [
-            'body' => 'Create a booking for Maria Santos from November 28 to 30 for six guests.',
+            'body' => "Create a booking for Maria Santos from {$arrival} to {$departure} for six guests.",
         ])->assertRedirect();
 
         $operation = $conversation->operations()->firstOrFail();
         $this->assertSame('booking.create', $operation->intent);
         $this->assertSame('awaiting_clarification', $operation->status);
         $this->assertSame('Maria Santos', $operation->parameters['name']);
-        $this->assertSame('2026-11-28', $operation->parameters['arrival']);
-        $this->assertSame('2026-11-30', $operation->parameters['departure']);
+        $this->assertSame($arrival, $operation->parameters['arrival']);
+        $this->assertSame($departure, $operation->parameters['departure']);
         $this->assertSame(6, (int) $operation->parameters['guests']);
         $this->assertContains('email', $operation->missing_fields);
         $this->assertContains('mobile', $operation->missing_fields);
@@ -55,7 +59,7 @@ class BookingSliceTest extends PlatformTestCase
         $this->assertSame(1, SimBooking::query()->count());
         $booking = SimBooking::query()->firstOrFail();
         $this->assertSame('Maria Santos', $booking->guest_name);
-        $this->assertSame('2026-11-28', $booking->arrival->toDateString());
+        $this->assertSame($arrival, $booking->arrival->toDateString());
         $this->assertSame('pending', $booking->status);
         $operation->refresh();
         $this->assertSame('completed', $operation->status);
@@ -67,7 +71,7 @@ class BookingSliceTest extends PlatformTestCase
         $this->assertSame(1, SimBooking::query()->count());
 
         $this->post('/admin/workspace/'.$conversation->id.'/messages', [
-            'body' => 'Create a booking for Maria Santos from November 28 to 30 for six guests. Email maria.santos@example.test mobile 09171234567.',
+            'body' => "Create a booking for Maria Santos from {$arrival} to {$departure} for six guests. Email maria.santos@example.test mobile 09171234567.",
         ])->assertRedirect();
         $this->assertSame(1, SimBooking::query()->count());
     }
@@ -79,8 +83,10 @@ class BookingSliceTest extends PlatformTestCase
         $this->actingAs($admin, 'admin');
         $this->post('/admin/workspace', ['tenant_id' => $tenant->id]);
         $first = $tenant->conversations()->firstOrFail();
+        $arrival = '2027-12-15';
+        $departure = '2027-12-17';
         $this->post('/admin/workspace/'.$first->id.'/messages', [
-            'body' => 'Create a booking for Maria Santos from November 28 to 30 for six guests. Email maria.santos@example.test mobile 09171234567.',
+            'body' => "Create a booking for Maria Santos from {$arrival} to {$departure} for six guests. Email maria.santos@example.test mobile 09171234567.",
         ]);
         $approval = $first->operations()->firstOrFail()->approvals()->firstOrFail();
         $this->post('/admin/approvals/'.$approval->id.'/approve', ['reason' => 'Approved']);
@@ -89,7 +95,7 @@ class BookingSliceTest extends PlatformTestCase
         $this->post('/admin/workspace', ['tenant_id' => $tenant->id]);
         $second = $tenant->conversations()->whereKeyNot($first->id)->firstOrFail();
         $this->post('/admin/workspace/'.$second->id.'/messages', [
-            'body' => 'Create a booking for Ana Reyes from November 28 to 30 for four guests. Email ana.reyes@example.test mobile 09179876543.',
+            'body' => "Create a booking for Ana Reyes from {$arrival} to {$departure} for four guests. Email ana.reyes@example.test mobile 09179876543.",
         ])->assertRedirect();
 
         $this->assertSame('failed', $second->operations()->firstOrFail()->status);

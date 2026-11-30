@@ -23,6 +23,11 @@ class AiConversation extends Model
         return $this->belongsTo(Admin::class, 'user_id');
     }
 
+    public function agent(): BelongsTo
+    {
+        return $this->belongsTo(Agent::class);
+    }
+
     public function messages(): HasMany
     {
         return $this->hasMany(AiMessage::class, 'conversation_id')->orderBy('created_at');

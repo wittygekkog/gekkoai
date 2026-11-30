@@ -2,6 +2,7 @@
 
 use App\Http\Middleware\AuthenticateApiAdmin;
 use App\Http\Middleware\EnsureAdminIsActive;
+use App\Http\Middleware\EnsureAgentsEnabled;
 use App\Http\Middleware\EnsurePasswordChanged;
 use App\Http\Middleware\EnsureSuperAdmin;
 use Illuminate\Auth\AuthenticationException;
@@ -28,6 +29,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'password.changed' => EnsurePasswordChanged::class,
             'superadmin' => EnsureSuperAdmin::class,
             'auth.api' => AuthenticateApiAdmin::class,
+            'agents.enabled' => EnsureAgentsEnabled::class,
         ]);
         $middleware->redirectGuestsTo('/admin/login');
         $middleware->validateCsrfTokens(except: [

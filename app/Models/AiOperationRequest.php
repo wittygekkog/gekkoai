@@ -51,6 +51,11 @@ class AiOperationRequest extends Model
         return $this->belongsTo(Admin::class, 'initiated_by');
     }
 
+    public function agent(): BelongsTo
+    {
+        return $this->belongsTo(Agent::class);
+    }
+
     public function steps(): HasMany
     {
         return $this->hasMany(AiOperationStep::class, 'operation_request_id')->orderBy('step_number');
