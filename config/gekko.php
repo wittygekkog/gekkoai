@@ -24,4 +24,8 @@ return [
     'uncalibrated_confidence_cap' => 0.86,
     'minimum_calibration_samples' => 30,
     'read_confidence_floor' => 0.80,
+
+    // Phase 2 task orchestration limits
+    'task_max_delegation_depth' => (int) env('GEKKO_TASK_MAX_DELEGATION_DEPTH', 4),
+    'task_max_subtasks' => (int) env('GEKKO_TASK_MAX_SUBTASKS', 20),
 ];

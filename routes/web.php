@@ -4,6 +4,7 @@ use App\Http\Controllers\Admin\AccessController;
 use App\Http\Controllers\Admin\AgentController;
 use App\Http\Controllers\Admin\AgentTemplateController;
 use App\Http\Controllers\Admin\DashboardController;
+use App\Http\Controllers\Admin\TaskController;
 use App\Http\Controllers\Admin\DeployController;
 use App\Http\Controllers\Admin\KnowledgeController;
 use App\Http\Controllers\Admin\LogicController;
@@ -132,6 +133,17 @@ Route::middleware(['auth:admin', 'admin.active', 'password.changed'])->group(fun
         Route::post('/admin/agent-templates', [AgentTemplateController::class, 'store'])->name('admin.agent-templates.store');
         Route::get('/admin/agent-templates/{template}/edit', [AgentTemplateController::class, 'edit'])->name('admin.agent-templates.edit');
         Route::patch('/admin/agent-templates/{template}', [AgentTemplateController::class, 'update'])->name('admin.agent-templates.update');
+
+        Route::get('/admin/tasks', [TaskController::class, 'index'])->name('admin.tasks.index');
+        Route::get('/admin/tasks/running', [TaskController::class, 'running'])->name('admin.tasks.running');
+        Route::get('/admin/tasks/pending', [TaskController::class, 'pending'])->name('admin.tasks.pending');
+        Route::get('/admin/tasks/failed', [TaskController::class, 'failed'])->name('admin.tasks.failed');
+        Route::get('/admin/tasks/escalated', [TaskController::class, 'escalated'])->name('admin.tasks.escalated');
+        Route::get('/admin/tasks/{task}', [TaskController::class, 'show'])->name('admin.tasks.show');
+        Route::post('/admin/tasks/{task}/cancel', [TaskController::class, 'cancel'])->name('admin.tasks.cancel');
+        Route::post('/admin/tasks/{task}/retry', [TaskController::class, 'retry'])->name('admin.tasks.retry');
+        Route::post('/admin/tasks/{task}/escalate', [TaskController::class, 'escalate'])->name('admin.tasks.escalate');
+        Route::post('/admin/tasks/{task}/reassign', [TaskController::class, 'reassign'])->name('admin.tasks.reassign');
     });
 });
 

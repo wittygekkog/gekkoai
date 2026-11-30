@@ -94,6 +94,9 @@
                 <a href="{{ route('admin.agent-templates.index') }}" class="{{ $linkActive('admin.agent-templates.*') }}" @if(request()->routeIs('admin.agent-templates.*')) aria-current="page" @endif>
                     <i class="bi bi-copy"></i> Agent Templates
                 </a>
+                <a href="{{ route('admin.tasks.index') }}" class="{{ $linkActive('admin.tasks.*') }}" @if(request()->routeIs('admin.tasks.*')) aria-current="page" @endif>
+                    <i class="bi bi-list-task"></i> Tasks
+                </a>
             @endif
             <a href="{{ route('admin.models.index') }}" class="{{ $linkActive('admin.models.*') }}" @if(request()->routeIs('admin.models.*')) aria-current="page" @endif>
                 <i class="bi bi-cpu"></i> AI Models

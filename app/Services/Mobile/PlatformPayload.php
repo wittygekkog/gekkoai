@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Mobile;
 
 use App\Models\Admin;
+use App\Models\AgentTask;
 use App\Models\AiApproval;
 use App\Models\AiClarification;
 use App\Models\AiConversation;
@@ -299,6 +300,60 @@ final class PlatformPayload
         ];
         if ($withContent) {
             $payload['content'] = $text;
+        }
+
+        return $payload;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function task(AgentTask $task): array
+    {
+        $payload = [
+            'id' => $task->id,
+            'tenant_id' => $task->tenant_id,
+            'tenant_name' => $task->tenant?->name,
+            'assigned_agent_id' => $task->assigned_agent_id,
+            'assigned_agent_name' => $task->assignedAgent?->name,
+            'parent_task_id' => $task->parent_task_id,
+            'root_task_id' => $task->root_task_id,
+            'operation_request_id' => $task->operation_request_id,
+            'task_type' => $task->task_type,
+            'objective' => $task->objective,
+            'status' => $task->status,
+            'priority' => $task->priority,
+            'confidence' => $task->confidence,
+            'risk_level' => $task->risk_level,
+            'attempt_count' => $task->attempt_count,
+            'max_attempts' => $task->max_attempts,
+            'delegation_depth' => $task->delegation_depth,
+            'correlation_id' => $task->correlation_id,
+            'idempotency_key' => $task->idempotency_key,
+            'error_details' => $task->error_details,
+            'structured_output' => $task->structured_output,
+            'started_at' => $task->started_at?->toIso8601String(),
+            'completed_at' => $task->completed_at?->toIso8601String(),
+            'created_at' => $task->created_at?->toIso8601String(),
+            'updated_at' => $task->updated_at?->toIso8601String(),
+        ];
+
+        if ($task->relationLoaded('events')) {
+            $payload['events'] = $task->events->map(fn ($event): array => [
+                'id' => $event->id,
+                'from_status' => $event->from_status,
+                'to_status' => $event->to_status,
+                'message' => $event->message,
+                'created_at' => $event->created_at?->toIso8601String(),
+            ])->values()->all();
+        }
+
+        if ($task->relationLoaded('children')) {
+            $payload['children'] = $task->children->map(fn (AgentTask $child): array => [
+                'id' => $child->id,
+                'objective' => $child->objective,
+                'status' => $child->status,
+            ])->values()->all();
         }
 
         return $payload;

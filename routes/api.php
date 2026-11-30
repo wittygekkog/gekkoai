@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\V1\BrandingController;
 use App\Http\Controllers\Api\V1\MobileAuthController;
 use App\Http\Controllers\Api\V1\PlatformApiController;
+use App\Http\Controllers\Api\V1\TaskApiController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -55,5 +56,12 @@ Route::prefix('v1')->group(function (): void {
         Route::get('/flags', [PlatformApiController::class, 'flags'])->name('api.v1.flags');
         Route::get('/access', [PlatformApiController::class, 'access'])->name('api.v1.access');
         Route::post('/feedback', [PlatformApiController::class, 'feedback'])->name('api.v1.feedback');
+
+        // Additive task API — does not replace /operations.
+        Route::get('/tasks', [TaskApiController::class, 'index'])->name('api.v1.tasks.index');
+        Route::post('/tasks', [TaskApiController::class, 'store'])->name('api.v1.tasks.store');
+        Route::get('/tasks/{task}', [TaskApiController::class, 'show'])->name('api.v1.tasks.show');
+        Route::post('/tasks/{task}/cancel', [TaskApiController::class, 'cancel'])->name('api.v1.tasks.cancel');
+        Route::post('/tasks/{task}/retry', [TaskApiController::class, 'retry'])->name('api.v1.tasks.retry');
     });
 });

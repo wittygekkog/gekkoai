@@ -134,6 +134,11 @@ class Agent extends Model
         return $this->hasMany(AiOperationRequest::class);
     }
 
+    public function tasks(): HasMany
+    {
+        return $this->hasMany(AgentTask::class, 'assigned_agent_id');
+    }
+
     /** Whether the agent may start new executions (not resume mid-flight policy). */
     public function canAcceptNewExecutions(): bool
     {

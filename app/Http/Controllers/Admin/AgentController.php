@@ -7,6 +7,7 @@ use App\Http\Requests\Admin\AgentStoreRequest;
 use App\Http\Requests\Admin\AgentUpdateRequest;
 use App\Models\Admin;
 use App\Models\Agent;
+use App\Models\AgentTask;
 use App\Models\AgentTemplate;
 use App\Models\AgentVersion;
 use App\Models\AiKnowledgeDocument;
@@ -215,15 +216,15 @@ class AgentController extends Controller
         ]);
     }
 
-    public function tasks(Agent $agent): View
+    public function tasks(Request $request, Agent $agent): View
     {
         $this->authorize('view', $agent);
+        $items = AgentTask::query()
+            ->where('assigned_agent_id', $agent->id)
+            ->orderByDesc('created_at')
+            ->paginate(150);
 
-        return view('admin.agents.placeholder', [
-            'agent' => $agent,
-            'title' => 'Tasks',
-            'message' => 'The persistent task engine ships in Phase 2. Existing operations remain under Logs.',
-        ]);
+        return view('admin.agents.tasks', compact('agent', 'items'));
     }
 
     public function conversations(Agent $agent): View

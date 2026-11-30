@@ -17,6 +17,7 @@ use App\Models\AiOperationStep;
 use App\Models\Tenant;
 use App\Models\TenantOperation;
 use App\Services\AccessService;
+use App\Services\Agents\AgentOrchestrator;
 use App\Services\Agents\ExecutionPolicyService;
 use App\Services\Ai\AnalysisResult;
 use App\Services\Ai\ConfidenceEvaluator;
@@ -50,6 +51,7 @@ final class InstructionPipeline
         private readonly AuditLogger $audit,
         private readonly KnowledgeService $knowledge,
         private readonly OperationRegistry $registry,
+        private readonly AgentOrchestrator $orchestrator,
     ) {}
 
     /**
@@ -216,10 +218,34 @@ final class InstructionPipeline
         });
 
         if ($readyId === null) {
-            return $conversation->operations()->first() ?? new AiOperationRequest();
+            $operation = $conversation->operations()->first() ?? new AiOperationRequest();
+            $this->linkTask($conversation, $admin, $operation, $instruction);
+
+            return $operation;
         }
 
-        return $this->executeWrite(AiOperationRequest::query()->findOrFail($readyId), $admin, 'automatic');
+        $executed = $this->executeWrite(AiOperationRequest::query()->findOrFail($readyId), $admin, 'automatic');
+        $this->linkTask($conversation, $admin, $executed, $instruction);
+
+        return $executed;
+    }
+
+    private function linkTask(AiConversation $conversation, Admin $admin, AiOperationRequest $operation, string $instruction): void
+    {
+        if (! $operation->exists || ! agentsEnabled()) {
+            return;
+        }
+
+        try {
+            $this->orchestrator->recordFromOperation(
+                $conversation->loadMissing('tenant'),
+                $admin,
+                $operation,
+                $instruction !== '' ? $instruction : (string) ($operation->original_instruction ?? 'Operation'),
+            );
+        } catch (\Throwable) {
+            // Task linkage must not break the existing instruction pipeline.
+        }
     }
 
     public function approve(AiApproval $approval, Admin $admin, ?string $reason): AiOperationRequest
