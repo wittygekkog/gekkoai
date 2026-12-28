@@ -7,7 +7,7 @@
     <title>Sign in — GekkoAi</title>
     <link rel="stylesheet" href="{{ asset('vendor/bootstrap/bootstrap.min.css') }}">
     <link rel="stylesheet" href="{{ asset('vendor/bootstrap-icons/bootstrap-icons.min.css') }}">
-    <link rel="stylesheet" href="{{ asset('css/gekko.css') }}">
+    <link rel="stylesheet" href="{{ versionedAsset('css/gekko.css') }}">
 </head>
 <body>
 <div class="login-shell">

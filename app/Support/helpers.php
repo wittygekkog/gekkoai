@@ -38,3 +38,15 @@ function agentsEnabled(): bool
 {
     return getSetting('agents-enabled', '0') === '1';
 }
+
+/**
+ * Public asset URL with a filemtime query so long-lived CSS caches refresh after deploy.
+ */
+function versionedAsset(string $path): string
+{
+    $relative = ltrim($path, '/');
+    $full = public_path($relative);
+    $version = is_file($full) ? (string) filemtime($full) : '1';
+
+    return asset($relative).'?v='.$version;
+}

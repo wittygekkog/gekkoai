@@ -119,7 +119,8 @@ class WorkspaceChatTest extends PlatformTestCase
             ->assertSee('id="messageForm"', false)
             ->assertSee('composer-dock', false)
             ->assertSee('id="voiceUndo"', false)
-            ->assertSee('workspaceRoot', false);
+            ->assertSee('workspaceRoot', false)
+            ->assertSee('css/gekko.css?v=', false);
     }
 
     public function test_json_workspace_refresh_returns_messages(): void

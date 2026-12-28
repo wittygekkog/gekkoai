@@ -9,7 +9,7 @@
     <link rel="icon" href="{{ asset('images/gekkoai-logo.png') }}">
     <link rel="stylesheet" href="{{ asset('vendor/bootstrap/bootstrap.min.css') }}">
     <link rel="stylesheet" href="{{ asset('vendor/bootstrap-icons/bootstrap-icons.min.css') }}">
-    <link rel="stylesheet" href="{{ asset('css/gekko.css') }}">
+    <link rel="stylesheet" href="{{ versionedAsset('css/gekko.css') }}">
     @php
         $themeColor = function (string $slug, string $fallback): string {
             $value = (string) getSetting($slug, $fallback);
