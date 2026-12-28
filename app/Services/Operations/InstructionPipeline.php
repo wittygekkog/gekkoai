@@ -397,13 +397,16 @@ final class InstructionPipeline
         $request->save();
         $this->states->transition($request, 'executing', 'The connector is performing the operation.', $admin);
 
+        $meta = $this->meta($request->tenant, (string) $request->intent);
+        $isRead = (bool) ($meta['read_only'] ?? false);
+
         try {
             $result = $this->gateway->execute(
                 $request->tenant->connector,
                 (string) $request->intent,
                 $request->parameters ?? [],
                 $this->context($request, (string) $request->idempotency_key),
-                true,
+                ! $isRead,
             );
         } catch (ConnectorTimeoutException) {
             $this->states->transition($request->fresh(), 'unknown_outcome', 'The connector timed out after the request was sent.', $admin);
@@ -422,8 +425,8 @@ final class InstructionPipeline
             return $request->fresh();
         }
 
-        $this->states->transition($request->fresh(), 'verifying', 'Checking the saved record.', $admin);
-        $verified = $this->verify($request->fresh(), $result);
+        $this->states->transition($request->fresh(), 'verifying', $isRead ? 'Read completed.' : 'Checking the saved record.', $admin);
+        $verified = $isRead ? $result->success : $this->verify($request->fresh(), $result);
         $this->storeExecution($request->fresh(), $result, $verified);
         if (! $verified) {
             $this->states->transition($request->fresh(), 'unknown_outcome', 'The saved record could not be confirmed.', $admin);
@@ -431,8 +434,12 @@ final class InstructionPipeline
             return $this->reconcile($request->fresh(), $admin);
         }
 
-        $this->states->transition($request->fresh(), 'completed', 'The business unit confirmed the result.', $admin);
-        $this->describeResult($request->conversation, $result, false);
+        $this->states->transition($request->fresh(), 'completed', $isRead ? 'The read finished.' : 'The business unit confirmed the result.', $admin);
+        if ($isRead) {
+            $this->describeRead($request->conversation, (string) $request->intent, $result->data);
+        } else {
+            $this->describeResult($request->conversation, $result, false);
+        }
         $this->audit->log($request->tenant_id, $admin->id, 'operation.completed', 'ai_operation_request', $request->id, $request->correlation_id, [
             'intent' => $request->intent,
             'reference' => $result->data['short_reference'] ?? null,
@@ -820,6 +827,17 @@ final class InstructionPipeline
         $execution->executed_at = now();
         $execution->verified_at = $verified ? now() : null;
         $execution->save();
+    }
+
+    /**
+     * @param  array<string, mixed>  $result
+     */
+    private function describeRead(AiConversation $conversation, string $intent, array $result): void
+    {
+        $summary = $intent === 'booking.check_availability'
+            ? (($result['available'] ?? false) ? 'The retreat is available. '.$result['availability'].' Quote '.$result['calculated'].'.' : 'The retreat is not available. '.$result['availability'])
+            : 'Booking '.($result['short_reference'] ?? $result['reference'] ?? '').' is '.($result['status'] ?? 'loaded').'.';
+        $this->say($conversation, 'assistant', 'execution_result', $summary, ['kind' => 'read', 'result' => $result]);
     }
 
     private function describeResult(AiConversation $conversation, OperationResult $result, bool $reconciled): void

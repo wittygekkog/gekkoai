@@ -75,6 +75,33 @@ class McpChannelTest extends PlatformTestCase
             ->assertRedirect();
     }
 
+    public function test_a_read_tool_is_not_blocked_when_live_writes_are_off(): void
+    {
+        config(['gekko.allow_live_connectors' => false]);
+        $tenant = $this->makeTenant('the-inner-cove', true, true);
+        $admin = $this->makeAdmin();
+        $context = new \WittyGekko\SbuConnector\Contracts\OperationContext(
+            requestId: (string) \Illuminate\Support\Str::uuid(),
+            operationId: (string) \Illuminate\Support\Str::uuid(),
+            tenantId: $tenant->id,
+            idempotencyKey: 'read-while-writes-off',
+            actorId: $admin->id,
+            approvalReference: null,
+            correlationId: (string) \Illuminate\Support\Str::uuid(),
+        );
+
+        $result = app(\App\Services\Connectors\ConnectorGateway::class)->execute(
+            $tenant->connector,
+            'booking.check_availability',
+            ['arrival' => '2027-03-10', 'departure' => '2027-03-12', 'guests' => 2],
+            $context,
+            true,
+        );
+
+        $this->assertTrue($result->success);
+        $this->assertTrue((bool) ($result->data['available'] ?? false));
+    }
+
     public function test_http_mcp_urls_are_rejected(): void
     {
         $admin = $this->makeAdmin();

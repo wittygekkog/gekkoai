@@ -29,10 +29,6 @@ final class McpOperationAdapter
         if (! $this->channel->isValid($connector)) {
             throw new BusinessRuleException('connector', 'This SBU does not have a valid MCP channel.');
         }
-        if ($write && ! config('gekko.allow_live_connectors')) {
-            throw new BusinessRuleException('connector', 'MCP writes are turned off.');
-        }
-
         $slug = (string) $connector->tenant?->slug;
         if ($operation === 'booking.update') {
             throw new BusinessRuleException('operation', 'This SBU MCP does not expose a booking update tool.');
@@ -41,6 +37,12 @@ final class McpOperationAdapter
         $tool = $this->map->toolFor($slug, $operation);
         if ($tool === null) {
             throw new BusinessRuleException('operation', 'That operation is not mapped to an MCP tool for this SBU.');
+        }
+
+        // The allowlist decides whether the tool is a write. A read stays a read even if a caller passes write=true.
+        $write = $write && (bool) ($this->map->operationsFor($slug)[$operation]['write'] ?? false);
+        if ($write && ! config('gekko.allow_live_connectors')) {
+            throw new BusinessRuleException('connector', 'MCP writes are turned off.');
         }
 
         $arguments = $this->arguments($connector, $slug, $operation, $parameters, $context, $write);
