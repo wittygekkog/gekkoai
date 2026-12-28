@@ -3,13 +3,15 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\AudioRequest;
 use App\Http\Requests\Admin\MessageRequest;
+use App\Http\Requests\Admin\TranscriptConfirmRequest;
 use App\Models\AiConversation;
 use App\Models\AiTranscription;
 use App\Models\Tenant;
 use App\Services\AccessService;
-use App\Services\AudioIntakeService;
-use App\Services\Operations\InstructionPipeline;
+use App\Services\WorkspaceChatService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -18,8 +20,7 @@ class WorkspaceController extends Controller
 {
     public function __construct(
         private readonly AccessService $access,
-        private readonly InstructionPipeline $pipeline,
-        private readonly AudioIntakeService $audioIntake,
+        private readonly WorkspaceChatService $chat,
     ) {}
 
     public function index(Request $request): View|RedirectResponse
@@ -50,10 +51,16 @@ class WorkspaceController extends Controller
         return redirect()->route('admin.workspace.show', $this->makeConversation($request, $tenant));
     }
 
-    public function show(Request $request, AiConversation $conversation): View
+    public function show(Request $request, AiConversation $conversation): View|JsonResponse
     {
         $this->guard($request, $conversation);
         $request->session()->put('selected_tenant_id', $conversation->tenant_id);
+
+        // Live chat refreshes the thread without a full page reload.
+        if ($request->expectsJson()) {
+            return $this->jsonOk('Conversation loaded.', $this->chat->snapshot($conversation));
+        }
+
         $conversation->load(['messages', 'tenant.connector', 'tenant.operations', 'operations.approvals', 'operations.steps']);
         $tenants = $this->access->selectableTenantsFor($request->user('admin'));
         $conversations = AiConversation::query()
@@ -73,54 +80,75 @@ class WorkspaceController extends Controller
         return view('admin.workspace.show', compact('conversation', 'tenants', 'conversations', 'operation', 'pendingTranscript'));
     }
 
-    public function message(MessageRequest $request, AiConversation $conversation): RedirectResponse
+    public function message(MessageRequest $request, AiConversation $conversation): RedirectResponse|JsonResponse
     {
         $this->guard($request, $conversation, 'ai.chat.use');
         $body = trim($request->string('body')->toString());
         $fields = array_filter($request->input('fields', []), static fn ($value): bool => $value !== null && $value !== '');
         if ($body === '' && $fields === []) {
+            if ($request->expectsJson()) {
+                return $this->jsonFail('Enter an instruction.', 422);
+            }
+
             return back()->with('error', 'Enter an instruction.');
         }
-        $this->pipeline->handle($conversation, $request->user('admin'), $body, $fields);
+
+        $workspace = $this->chat->send($conversation, $request->user('admin'), $body, $fields);
+        if ($request->expectsJson()) {
+            return $this->jsonOk('Instruction processed.', $workspace);
+        }
 
         return redirect()->route('admin.workspace.show', $conversation);
     }
 
-    public function audio(Request $request, AiConversation $conversation): RedirectResponse
+    public function audio(AudioRequest $request, AiConversation $conversation): RedirectResponse|JsonResponse
     {
         $this->guard($request, $conversation, 'ai.chat.use');
-        $data = $request->validate([
-            'audio' => ['required', 'file', 'max:'.config('gekko.audio_max_kilobytes'), 'mimetypes:audio/webm,audio/wav,audio/x-wav,audio/mpeg,audio/ogg,audio/mp4,video/webm'],
-        ]);
-        $transcription = $this->audioIntake->store($conversation, $data['audio'], null);
+        $data = $request->validated();
+        $transcription = $this->chat->transcribe($conversation, $data['audio'], $data['language'] ?? null);
+        $spoken = $this->chat->spokenText($transcription);
         $meta = is_array($transcription->transcription_metadata) ? $transcription->transcription_metadata : [];
-        $hasWords = is_string($transcription->transcript) && trim($transcription->transcript) !== '';
-        if ($hasWords) {
-            $notice = 'The recording was transcribed. Review the words, then send them.';
-        } elseif (($meta['status'] ?? '') === 'provider_error') {
-            $notice = (string) ($meta['detail'] ?? 'The speech service did not return words. Type them below.');
-        } else {
-            $notice = 'Recording stored. No transcription model is configured, so confirm the words below before they are sent.';
+
+        // Live chat receives the transcript and decides when to send, so Undo can cancel it.
+        if ($request->expectsJson()) {
+            return $this->jsonOk(
+                $spoken !== '' ? 'The recording was transcribed.' : $this->audioNotice($meta),
+                [
+                    'transcription' => $this->chat->transcriptionPayload($transcription),
+                    'auto_send' => $spoken !== '',
+                ],
+            );
+        }
+
+        // Without JavaScript, send the words as soon as the speech model returns them.
+        if ($spoken !== '') {
+            $this->chat->confirmAndSend($conversation, $request->user('admin'), $transcription, $spoken);
+
+            return redirect()->route('admin.workspace.show', $conversation)
+                ->with('success', 'Voice instruction sent.');
         }
 
         return redirect()->route('admin.workspace.show', $conversation)
             ->with('transcript_id', $transcription->id)
-            ->with('success', $notice);
+            ->with('success', $this->audioNotice($meta));
     }
 
-    public function confirmTranscript(Request $request, AiConversation $conversation): RedirectResponse
+    public function confirmTranscript(TranscriptConfirmRequest $request, AiConversation $conversation): RedirectResponse|JsonResponse
     {
         $this->guard($request, $conversation, 'ai.chat.use');
-        $data = $request->validate([
-            'transcription_id' => ['required', 'uuid'],
-            'corrected_transcript' => ['required', 'string', 'min:2', 'max:4000'],
-        ]);
+        $data = $request->validated();
         $transcription = AiTranscription::query()
             ->where('tenant_id', $conversation->tenant_id)
             ->findOrFail($data['transcription_id']);
-        $transcription->corrected_transcript = $data['corrected_transcript'];
-        $transcription->save();
-        $this->pipeline->handle($conversation, $request->user('admin'), $data['corrected_transcript']);
+        $workspace = $this->chat->confirmAndSend(
+            $conversation,
+            $request->user('admin'),
+            $transcription,
+            trim($data['corrected_transcript']),
+        );
+        if ($request->expectsJson()) {
+            return $this->jsonOk('Instruction processed.', $workspace);
+        }
 
         return redirect()->route('admin.workspace.show', $conversation);
     }
@@ -175,5 +203,38 @@ class WorkspaceController extends Controller
         $conversation->loadMissing('tenant.connector');
         $this->access->assert($request->user('admin'), $conversation->tenant, $permission);
         $this->access->assertSelectable($request->user('admin'), $conversation->tenant);
+    }
+
+    /**
+     * @param  array<string, mixed>  $meta
+     */
+    private function audioNotice(array $meta): string
+    {
+        if (($meta['status'] ?? '') === 'provider_error') {
+            return (string) ($meta['detail'] ?? 'The speech service did not return words. Type them below.');
+        }
+
+        return 'Recording stored. No transcription model is configured, so confirm the words below before they are sent.';
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    private function jsonOk(string $message, array $data, int $status = 200): JsonResponse
+    {
+        return response()->json([
+            'success' => true,
+            'message' => $message,
+            'data' => $data,
+        ], $status);
+    }
+
+    private function jsonFail(string $message, int $status): JsonResponse
+    {
+        return response()->json([
+            'success' => false,
+            'message' => $message,
+            'data' => [],
+        ], $status);
     }
 }

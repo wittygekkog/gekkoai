@@ -102,4 +102,10 @@ Accounts with `must_change_password` cannot call the mobile API until the passwo
 
 `GET` conversation and operation routes only read state. Creating a booking, approval, or rejection requires the matching `POST`. Audio upload stores the file and an `AiTranscription` row. `SPEECH_PROVIDER=openai` with `OPENAI_API_KEY`, or `SPEECH_PROVIDER=huggingface` with `HUGGINGFACE_TOKEN`, fills `transcript` from that speech model. With no key, `transcript` is null and `provider_configured` is false. The API does not invent a transcript. The words are not an instruction until they are confirmed. Supported language codes are `en` and `tl` (`fil` is stored as `tl`).
 
+## Admin workspace chat
+
+`/admin/workspace` sends typed instructions without a full page reload. The same routes still accept a normal form post.
+
+Voice on the workspace records in the browser, stops after a pause, and uploads the clip to `POST /admin/workspace/{conversation}/audio`. A JSON upload stores and transcribes the recording. It does not run the instruction pipeline. The page then sends the transcript as a normal message, with a short Undo before send. A classic form upload sends the transcript immediately when the speech model returns words. If transcription is empty, the words stay unsent until they are confirmed. Writes still wait for approval.
+
 Connector secrets, base URLs, and key ids are omitted from tenant and access payloads. Logic payloads include intent, parameters, confidence, calibration, missing fields, and eligibility. They do not include chain-of-thought.

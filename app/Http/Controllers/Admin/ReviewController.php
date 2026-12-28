@@ -11,6 +11,7 @@ use App\Services\AccessService;
 use App\Services\Agents\ApprovalWorkflowService;
 use App\Services\Operations\InstructionPipeline;
 use App\Services\Operations\OperationStateMachine;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -48,10 +49,18 @@ class ReviewController extends Controller
         return view('admin.operations.show', compact('operation'));
     }
 
-    public function reconcile(Request $request, AiOperationRequest $operation): RedirectResponse
+    public function reconcile(Request $request, AiOperationRequest $operation): RedirectResponse|JsonResponse
     {
         $this->access->assert($request->user('admin'), $operation->tenant, 'ai.operations.retry');
         $this->pipeline->reconcile($operation, $request->user('admin'));
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'success' => true,
+                'message' => 'Reconciliation finished.',
+                'data' => [],
+            ]);
+        }
 
         return back()->with('success', 'Reconciliation finished.');
     }
@@ -100,30 +109,61 @@ class ReviewController extends Controller
         return view('admin.reviews.approval-show', compact('approval'));
     }
 
-    public function approve(Request $request, AiApproval $approval): RedirectResponse
+    public function approve(Request $request, AiApproval $approval): RedirectResponse|JsonResponse
     {
         $data = $request->validate(['reason' => ['nullable', 'string', 'max:500']]);
         try {
             $this->pipeline->approve($approval, $request->user('admin'), $data['reason'] ?? null);
         } catch (HttpException $exception) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $exception->getMessage(),
+                    'data' => [],
+                ], $exception->getStatusCode());
+            }
+
             return back()->with('error', $exception->getMessage());
         }
 
         $fresh = $approval->fresh();
-        if ($fresh && $fresh->status === 'pending') {
-            return back()->with('success', 'Step approved. Additional approval steps are still required.');
+        $message = ($fresh && $fresh->status === 'pending')
+            ? 'Step approved. Additional approval steps are still required.'
+            : 'Approved. The connector has run the operation.';
+        if ($request->expectsJson()) {
+            return response()->json([
+                'success' => true,
+                'message' => $message,
+                'data' => [],
+            ]);
         }
 
-        return back()->with('success', 'Approved. The connector has run the operation.');
+        return back()->with('success', $message);
     }
 
-    public function reject(Request $request, AiApproval $approval): RedirectResponse
+    public function reject(Request $request, AiApproval $approval): RedirectResponse|JsonResponse
     {
         $data = $request->validate(['reason' => ['required', 'string', 'max:500']]);
         try {
             $this->pipeline->reject($approval, $request->user('admin'), $data['reason']);
         } catch (HttpException $exception) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $exception->getMessage(),
+                    'data' => [],
+                ], $exception->getStatusCode());
+            }
+
             return back()->with('error', $exception->getMessage());
+        }
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'success' => true,
+                'message' => 'Approval rejected.',
+                'data' => [],
+            ]);
         }
 
         return back()->with('success', 'Approval rejected.');
