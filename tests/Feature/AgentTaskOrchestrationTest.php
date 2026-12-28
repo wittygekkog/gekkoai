@@ -67,7 +67,7 @@ class AgentTaskOrchestrationTest extends PlatformTestCase
     public function test_retry_does_not_duplicate_completed_operation_link(): void
     {
         $admin = $this->makeAdmin();
-        [$org, $tenant] = $this->orgTenant('retry-sbu', true);
+        [$org, $tenant] = $this->orgTenant('the-inner-cove', true);
         $this->actingAs($admin, 'admin');
         $this->post('/admin/workspace', ['tenant_id' => $tenant->id]);
         $conversation = $tenant->conversations()->firstOrFail();

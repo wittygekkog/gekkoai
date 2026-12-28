@@ -67,15 +67,7 @@ final class FakeSbuMcp
                 'jsonrpc' => '2.0',
                 'id' => $id,
                 'result' => [
-                    'tools' => [
-                        ['name' => 'quote-booking'],
-                        ['name' => 'create-booking'],
-                        ['name' => 'get-booking'],
-                        ['name' => 'list-bookings'],
-                        ['name' => 'cancel-booking'],
-                        ['name' => 'search_orders'],
-                        ['name' => 'get_order'],
-                    ],
+                    'tools' => self::toolsForUrl($request->url()),
                 ],
             ]);
         }
@@ -265,6 +257,41 @@ final class FakeSbuMcp
         }
 
         return null;
+    }
+
+    /**
+     * Each fake SBU lists only its own tools so health checks cannot pass by borrowing another channel.
+     *
+     * @return list<array{name: string}>
+     */
+    private static function toolsForUrl(string $url): array
+    {
+        if (str_contains($url, '/masterchefs/')) {
+            return [
+                ['name' => 'whoami'],
+                ['name' => 'list_merchants'],
+                ['name' => 'list_products'],
+            ];
+        }
+        if (str_contains($url, '/ticketbooth/')) {
+            return [
+                ['name' => 'search_orders'],
+                ['name' => 'get_order'],
+            ];
+        }
+        if (str_contains($url, '/the-inner-cove/')) {
+            return [
+                ['name' => 'quote-booking'],
+                ['name' => 'create-booking'],
+                ['name' => 'get-booking'],
+                ['name' => 'list-bookings'],
+                ['name' => 'cancel-booking'],
+            ];
+        }
+
+        return [
+            ['name' => 'whoami'],
+        ];
     }
 
     private static function taken(string $arrival, string $departure): bool

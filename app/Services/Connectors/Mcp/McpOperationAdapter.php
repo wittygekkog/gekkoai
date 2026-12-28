@@ -82,11 +82,11 @@ final class McpOperationAdapter
      */
     private function arguments(TenantConnector $connector, string $slug, string $operation, array $parameters, OperationContext $context, bool $write): array
     {
-        if ($slug === 'ticketbooth') {
-            return $this->ticketboothArguments($operation, $parameters);
-        }
-
-        return $this->innerCoveArguments($connector, $operation, $parameters, $context, $write);
+        return match ($this->map->profile($slug)) {
+            McpToolMap::PROFILE_ORDERS => $this->ticketboothArguments($operation, $parameters),
+            McpToolMap::PROFILE_BOOKING => $this->innerCoveArguments($connector, $operation, $parameters, $context, $write),
+            default => throw new BusinessRuleException('operation', 'That operation is not mapped to an MCP tool for this SBU.'),
+        };
     }
 
     /**

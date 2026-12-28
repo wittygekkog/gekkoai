@@ -67,6 +67,10 @@ php artisan migrate --seed
 
 The seeder loads the bootstrap administrators, settings, the six business units, and example logs, flags, data, and logic rules. Automated tests keep using an in-memory SQLite database.
 
+## MCP channel
+
+Each SBU is selected only after its HTTPS MCP URL and bearer token are saved and a health check succeeds. The health check requires that SBU's own tools. Inner Cove needs the booking tools, Ticketbooth needs the order tools, and Masterchefs needs `whoami` and `list_merchants`. An SBU with no mapped operations is ready when its MCP lists at least one tool. See `docs/MCP_CHANNEL.md`.
+
 ## GitHub autodeploy
 
 A push to `main` on `wittygekkog/gekkoai` should call `POST https://gekkoai.wittygekko.com/github/deploy`. The webhook checks `X-Hub-Signature-256` against `GITHUB_WEBHOOK_SECRET`, fetches `main`, then runs `composer install --no-dev --optimize-autoloader`, `php artisan migrate --force`, `php artisan db:seed --force`, `php artisan storage:link`, `php artisan optimize:clear`, `php artisan config:cache`, `php artisan route:cache`, `php artisan view:cache`, and `php artisan queue:restart`. Set `GITHUB_DEPLOY_TOKEN` for an HTTPS remote, or `GITHUB_DEPLOY_URL=git@github.com:wittygekkog/gekkoai.git` with a read-only deploy key. Never commit those values.

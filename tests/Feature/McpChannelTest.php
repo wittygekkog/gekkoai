@@ -102,6 +102,51 @@ class McpChannelTest extends PlatformTestCase
         $this->assertTrue((bool) ($result->data['available'] ?? false));
     }
 
+    public function test_masterchefs_health_uses_recipe_tools(): void
+    {
+        $admin = $this->makeAdmin();
+        $tenant = $this->makeTenant('masterchefs', false, false);
+        $connector = TenantConnector::query()->where('tenant_id', $tenant->id)->firstOrFail();
+
+        $this->actingAs($admin, 'admin')
+            ->patch('/admin/connectors/'.$connector->id, [
+                'base_url' => 'https://mcp.example.test/masterchefs/mcp/admin',
+                'token' => 'fresh-token',
+            ])
+            ->assertRedirect();
+
+        $this->actingAs($admin, 'admin')
+            ->post('/admin/connectors/'.$connector->id.'/health')
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $fresh = $connector->fresh();
+        $this->assertSame('ready', $fresh->status);
+        $this->assertStringNotContainsString('quote-booking', (string) $fresh->last_health_message);
+    }
+
+    public function test_an_unmapped_sbu_health_check_does_not_require_booking_tools(): void
+    {
+        $admin = $this->makeAdmin();
+        $tenant = $this->makeTenant('pearl-vista', false, false);
+        $connector = TenantConnector::query()->where('tenant_id', $tenant->id)->firstOrFail();
+
+        $this->actingAs($admin, 'admin')
+            ->patch('/admin/connectors/'.$connector->id, [
+                'base_url' => 'https://mcp.example.test/pearl-vista/mcp/admin',
+                'token' => 'fresh-token',
+            ])
+            ->assertRedirect();
+
+        $this->actingAs($admin, 'admin')
+            ->post('/admin/connectors/'.$connector->id.'/health')
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $this->assertSame('ready', $connector->fresh()->status);
+        $this->assertNull(app(\App\Services\Connectors\Mcp\McpToolMap::class)->toolFor('pearl-vista', 'booking.create'));
+    }
+
     public function test_http_mcp_urls_are_rejected(): void
     {
         $admin = $this->makeAdmin();
