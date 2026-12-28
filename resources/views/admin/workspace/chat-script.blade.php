@@ -247,10 +247,16 @@
         var missing = (operation && operation.missing_fields) || [];
         thread.replaceChildren();
         if (messages.length === 0) {
-            var empty = document.createElement('p');
-            empty.className = 'muted';
+            var empty = document.createElement('div');
+            empty.className = 'thread-empty';
             empty.id = 'workspaceEmpty';
-            empty.textContent = 'Ask GekkoAi to check availability or prepare a booking. Writes wait for approval.';
+            var icon = document.createElement('i');
+            icon.className = 'bi bi-stars';
+            icon.setAttribute('aria-hidden', 'true');
+            var copy = document.createElement('p');
+            copy.textContent = 'Ask GekkoAi to check availability or prepare a booking. Writes wait for approval.';
+            empty.appendChild(icon);
+            empty.appendChild(copy);
             thread.appendChild(empty);
             return;
         }
@@ -261,7 +267,7 @@
             who.className = 'who';
             who.textContent = message.role === 'user' ? 'You' : 'AI';
             var text = document.createElement('div');
-            text.className = 'text w-100';
+            text.className = 'text';
             appendText(text, message.content);
             if (message.message_type === 'clarification') {
                 renderClarification(text, missing);
@@ -794,6 +800,31 @@
         micBtn.setAttribute('aria-label', 'Upload a voice recording');
         micBtn.querySelector('i').className = 'bi bi-mic-mute';
     }
+    function closePanels() {
+        root.classList.remove('panel-conversations', 'panel-inspector');
+        if (backdrop) { backdrop.hidden = true; }
+    }
+
+    function openPanel(name) {
+        closePanels();
+        root.classList.add(name === 'inspector' ? 'panel-inspector' : 'panel-conversations');
+        if (backdrop) { backdrop.hidden = false; }
+    }
+
+    var backdrop = document.getElementById('workspaceBackdrop');
+    root.querySelectorAll('[data-workspace-panel]').forEach(function (button) {
+        button.addEventListener('click', function () {
+            openPanel(button.getAttribute('data-workspace-panel'));
+        });
+    });
+    root.querySelectorAll('[data-workspace-panel-close]').forEach(function (button) {
+        button.addEventListener('click', closePanels);
+    });
+    if (backdrop) { backdrop.addEventListener('click', closePanels); }
+    window.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape') { closePanels(); }
+    });
+
     restoreDraft();
     scrollThread();
     messageBody.focus();

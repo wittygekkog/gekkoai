@@ -1,6 +1,7 @@
 @extends('admin.layouts.app')
 @section('title', $conversation->title)
 @section('crumb', 'AI Workspace')
+@section('body_class', 'page-workspace')
 @section('content')
 @php
     $params = $operation?->parameters ?? [];
@@ -25,10 +26,14 @@
      data-transcript-url="{{ route('admin.workspace.transcript', $conversation) }}"
      data-max-seconds="{{ (int) config('gekko.audio_max_seconds') }}"
      data-max-bytes="{{ (int) config('gekko.audio_max_kilobytes') * 1024 }}">
-    <aside class="gk-card conv-list">
+    <aside class="gk-card conv-list" id="workspaceConvList">
+        <div class="panel-head">
+            <strong>Conversations</strong>
+            <button class="gk-icon-btn d-xl-none" type="button" data-workspace-panel-close aria-label="Close conversations"><i class="bi bi-x-lg"></i></button>
+        </div>
         <form method="post" action="{{ route('admin.workspace.start') }}">
             @csrf
-            <select name="tenant_id" class="form-select mb-2" aria-label="Select SBU" onchange="this.form.submit()">
+            <select name="tenant_id" class="form-select" aria-label="Select SBU" onchange="this.form.submit()">
                 @foreach ($tenants as $tenant)
                     <option value="{{ $tenant->id }}" @selected($tenant->id === $conversation->tenant_id)>{{ $tenant->name }}</option>
                 @endforeach
@@ -39,26 +44,30 @@
             <input type="hidden" name="tenant_id" value="{{ $conversation->tenant_id }}">
             <button class="btn btn-gk w-100" type="submit">New conversation</button>
         </form>
-        @foreach ($conversations as $item)
-            <a class="conv-item {{ $item->id === $conversation->id ? 'active' : '' }}" href="{{ route('admin.workspace.show', $item) }}">
-                <strong>{{ $item->title }}</strong>
-                <div class="muted">{{ $item->updated_at->diffForHumans() }}</div>
-            </a>
-        @endforeach
+        <div class="conv-scroll">
+            @foreach ($conversations as $item)
+                <a class="conv-item {{ $item->id === $conversation->id ? 'active' : '' }}" href="{{ route('admin.workspace.show', $item) }}">
+                    <strong>{{ $item->title }}</strong>
+                    <div class="muted">{{ $item->updated_at->diffForHumans() }}</div>
+                </a>
+            @endforeach
+        </div>
     </aside>
     <section class="gk-card workspace-chat">
-        <div class="d-flex justify-content-between gap-2 flex-wrap">
-            <div>
-                <h1 class="h4 mb-1" id="workspaceTitle">{{ $conversation->title }}</h1>
+        <header class="chat-head">
+            <button class="gk-icon-btn d-xl-none" type="button" data-workspace-panel="conversations" aria-label="Open conversations"><i class="bi bi-chat-left-text"></i></button>
+            <div class="chat-head-copy">
+                <h1 class="chat-title" id="workspaceTitle">{{ $conversation->title }}</h1>
                 <div class="muted">{{ $conversation->tenant->name }} · {{ $conversation->model_name }}</div>
             </div>
             <span class="badge-soft badge-info">{{ $conversation->tenant->connector->mode ?? 'mcp' }}</span>
-        </div>
-        <div class="thread mt-3" id="workspaceThread" aria-live="polite">
+            <button class="gk-icon-btn d-xl-none" type="button" data-workspace-panel="inspector" aria-label="Open operation inspector"><i class="bi bi-sliders"></i></button>
+        </header>
+        <div class="thread" id="workspaceThread" aria-live="polite">
             @forelse ($conversation->messages as $message)
                 <article class="bubble {{ $message->role === 'user' ? 'user' : 'assistant' }}">
                     <div class="who">{{ $message->role === 'user' ? 'You' : 'AI' }}</div>
-                    <div class="text w-100">
+                    <div class="text">
                         <div>{{ $message->content }}</div>
                         @if ($message->message_type === 'clarification' && $missing !== [])
                             <form class="draft-card" method="post" action="{{ route('admin.workspace.message', $conversation) }}" data-workspace-form="fields">
@@ -98,49 +107,56 @@
                     </div>
                 </article>
             @empty
-                <p class="muted" id="workspaceEmpty">Ask GekkoAi to check availability or prepare a booking. Writes wait for approval.</p>
+                <div class="thread-empty" id="workspaceEmpty">
+                    <i class="bi bi-stars" aria-hidden="true"></i>
+                    <p>Ask GekkoAi to check availability or prepare a booking. Writes wait for approval.</p>
+                </div>
             @endforelse
         </div>
-        @if (session('transcript_id'))
-            <form class="draft-card" method="post" action="{{ route('admin.workspace.transcript', $conversation) }}" id="transcriptFallback">
-                @csrf
-                <input type="hidden" name="transcription_id" value="{{ session('transcript_id') }}">
-                <label class="form-label" for="corrected_transcript">Confirmed transcript</label>
-                <textarea id="corrected_transcript" name="corrected_transcript" class="form-control" required>{{ old('corrected_transcript', $pendingTranscript?->transcript) }}</textarea>
-                <button class="btn btn-gk mt-2" type="submit">Use this transcript</button>
-            </form>
-        @endif
-        <div class="voice-draft d-none" id="voiceDraft" role="status" aria-live="polite">
-            <div class="voice-draft-copy">
-                <strong>Sending voice instruction</strong>
-                <p class="mb-0" id="voiceDraftText"></p>
+        <div class="composer-dock">
+            @if (session('transcript_id'))
+                <form class="draft-card" method="post" action="{{ route('admin.workspace.transcript', $conversation) }}" id="transcriptFallback">
+                    @csrf
+                    <input type="hidden" name="transcription_id" value="{{ session('transcript_id') }}">
+                    <label class="form-label" for="corrected_transcript">Confirmed transcript</label>
+                    <textarea id="corrected_transcript" name="corrected_transcript" class="form-control" required>{{ old('corrected_transcript', $pendingTranscript?->transcript) }}</textarea>
+                    <button class="btn btn-gk mt-2" type="submit">Use this transcript</button>
+                </form>
+            @endif
+            <div class="voice-draft d-none" id="voiceDraft" role="status" aria-live="polite">
+                <div class="voice-draft-copy">
+                    <strong>Sending voice instruction</strong>
+                    <p class="mb-0" id="voiceDraftText"></p>
+                </div>
+                <button class="btn btn-outline-secondary" id="voiceUndo" type="button">Undo</button>
             </div>
-            <button class="btn btn-outline-secondary" id="voiceUndo" type="button">Undo</button>
+            <div class="mic-bar d-none" id="micBar" role="status" aria-live="polite">
+                <span class="mic-dot" aria-hidden="true"></span>
+                <span class="mic-timer" id="micTimer">00:00</span>
+                <span class="mic-note" id="micNote">Listening. Pause when you finish, or tap the microphone to send.</span>
+                <button class="btn btn-outline-secondary btn-sm ms-auto" id="micCancel" type="button">Cancel</button>
+            </div>
+            <div class="workspace-alert d-none" id="workspaceAlert" role="alert"></div>
+            <form class="composer" id="messageForm" method="post" action="{{ route('admin.workspace.message', $conversation) }}">
+                @csrf
+                <button class="mic-btn" id="micBtn" type="button" aria-pressed="false" aria-label="Start voice instruction">
+                    <i class="bi bi-mic" aria-hidden="true"></i>
+                </button>
+                <textarea name="body" id="messageBody" class="form-control" rows="1" placeholder="Ask GekkoAi, or tap the mic and speak" aria-label="Instruction"></textarea>
+                <button class="mic-btn" id="audioUploadBtn" type="button" aria-label="Upload an audio file"><i class="bi bi-paperclip" aria-hidden="true"></i></button>
+                <button class="btn btn-gk composer-send" type="submit" aria-label="Send"><i class="bi bi-send"></i></button>
+            </form>
+            <form id="audioForm" method="post" action="{{ route('admin.workspace.audio', $conversation) }}" enctype="multipart/form-data">
+                @csrf
+                <input id="audioInput" class="visually-hidden" type="file" name="audio" accept="audio/webm,audio/wav,audio/x-wav,audio/mpeg,audio/ogg,audio/mp4,video/webm" tabindex="-1">
+            </form>
         </div>
-        <form class="composer" id="messageForm" method="post" action="{{ route('admin.workspace.message', $conversation) }}">
-            @csrf
-            <button class="mic-btn" id="micBtn" type="button" aria-pressed="false" aria-label="Start voice instruction">
-                <i class="bi bi-mic" aria-hidden="true"></i>
-            </button>
-            <textarea name="body" id="messageBody" class="form-control" rows="1" placeholder="Ask GekkoAi, or tap the mic and speak" aria-label="Instruction"></textarea>
-            <button class="btn btn-gk composer-send" type="submit" aria-label="Send"><i class="bi bi-send"></i></button>
-            <button class="mic-btn" id="audioUploadBtn" type="button" aria-label="Upload an audio file"><i class="bi bi-paperclip" aria-hidden="true"></i></button>
-        </form>
-        <div class="mic-bar d-none" id="micBar" role="status" aria-live="polite">
-            <span class="mic-dot" aria-hidden="true"></span>
-            <span class="mic-timer" id="micTimer">00:00</span>
-            <span class="mic-note" id="micNote">Listening. Pause when you finish, or tap the microphone to send.</span>
-            <button class="btn btn-outline-secondary btn-sm ms-auto" id="micCancel" type="button">Cancel</button>
-        </div>
-        <p class="composer-hint muted mb-0">Enter sends. Shift+Enter adds a line. Voice is transcribed, then sent.</p>
-        <div class="workspace-alert d-none" id="workspaceAlert" role="alert"></div>
-        <form id="audioForm" method="post" action="{{ route('admin.workspace.audio', $conversation) }}" enctype="multipart/form-data">
-            @csrf
-            <input id="audioInput" class="visually-hidden" type="file" name="audio" accept="audio/webm,audio/wav,audio/x-wav,audio/mpeg,audio/ogg,audio/mp4,video/webm" tabindex="-1">
-        </form>
     </section>
     <aside class="gk-card inspector" id="workspaceInspector">
-        <h2 class="h6">Operation inspector</h2>
+        <div class="panel-head">
+            <h2 class="h6 mb-0">Operation inspector</h2>
+            <button class="gk-icon-btn d-xl-none" type="button" data-workspace-panel-close aria-label="Close inspector"><i class="bi bi-x-lg"></i></button>
+        </div>
         <div class="gate-card">
             <div class="muted">Understanding score</div>
             <strong id="inspectorScore">{{ $score !== null ? number_format($score * 100, 0).'%' : '—' }}</strong>
@@ -177,6 +193,7 @@
             <button class="btn btn-outline-secondary" type="submit">Reconcile</button>
         </form>
     </aside>
+    <button class="workspace-backdrop d-xl-none" type="button" id="workspaceBackdrop" hidden aria-label="Close panel"></button>
 </div>
 @endsection
 @push('scripts')

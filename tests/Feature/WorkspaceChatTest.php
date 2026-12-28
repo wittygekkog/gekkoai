@@ -116,7 +116,8 @@ class WorkspaceChatTest extends PlatformTestCase
         $this->get('/admin/workspace/'.$conversation->id)
             ->assertOk()
             ->assertSee('Ask GekkoAi, or tap the mic and speak', false)
-            ->assertSee('Voice is transcribed, then sent.', false)
+            ->assertSee('id="messageForm"', false)
+            ->assertSee('composer-dock', false)
             ->assertSee('id="voiceUndo"', false)
             ->assertSee('workspaceRoot', false);
     }

@@ -27,7 +27,7 @@
         document.documentElement.setAttribute('data-theme', localStorage.getItem('gk-theme') || 'light');
     </script>
 </head>
-<body>
+<body class="@yield('body_class')">
 @php($admin = auth('admin')->user())
 <div class="gk-shell">
     @include('admin.partials.sidebar')
