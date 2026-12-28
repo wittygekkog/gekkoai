@@ -18,6 +18,8 @@ use App\Models\Tenant;
 use App\Models\TenantOperation;
 use App\Services\AccessService;
 use App\Services\Agents\AgentOrchestrator;
+use App\Services\Agents\ApprovalWorkflowService;
+use App\Services\Agents\EmergencyControlService;
 use App\Services\Agents\ExecutionPolicyService;
 use App\Services\Ai\AnalysisResult;
 use App\Services\Ai\ConfidenceEvaluator;
@@ -52,6 +54,8 @@ final class InstructionPipeline
         private readonly KnowledgeService $knowledge,
         private readonly OperationRegistry $registry,
         private readonly AgentOrchestrator $orchestrator,
+        private readonly ApprovalWorkflowService $approvals,
+        private readonly EmergencyControlService $emergency,
     ) {}
 
     /**
@@ -59,7 +63,9 @@ final class InstructionPipeline
      */
     public function handle(AiConversation $conversation, Admin $admin, string $instruction, array $structured = []): AiOperationRequest
     {
+        $conversation->loadMissing('tenant.connector');
         $this->access->assert($admin, $conversation->tenant, 'ai.chat.use');
+        $this->access->assertSelectable($admin, $conversation->tenant);
         $instruction = trim($instruction);
         if ($instruction === '' && $structured === []) {
             abort(422, 'Enter an instruction.');
@@ -144,8 +150,9 @@ final class InstructionPipeline
             }
 
             $meta = $this->meta($conversation->tenant, $analysis->intent);
-            if ($meta === null || $conversation->tenant->connector === null) {
-                $this->escalate($draft, $conversation, $admin, 'unsupported', 'That operation is not enabled for this business unit.');
+            $conversation->tenant->loadMissing('connector');
+            if ($meta === null || ! $conversation->tenant->hasValidMcpChannel()) {
+                $this->escalate($draft, $conversation, $admin, 'unsupported', 'That operation is not enabled for this business unit, or the MCP channel is not valid.');
 
                 return null;
             }
@@ -218,7 +225,7 @@ final class InstructionPipeline
         });
 
         if ($readyId === null) {
-            $operation = $conversation->operations()->first() ?? new AiOperationRequest();
+            $operation = $conversation->operations()->first() ?? new AiOperationRequest;
             $this->linkTask($conversation, $admin, $operation, $instruction);
 
             return $operation;
@@ -251,10 +258,11 @@ final class InstructionPipeline
     public function approve(AiApproval $approval, Admin $admin, ?string $reason): AiOperationRequest
     {
         $request = AiOperationRequest::query()->findOrFail($approval->operation_request_id);
-        $request->load('tenant.connector', 'conversation');
+        $request->load('tenant.connector', 'tenant.organization', 'conversation', 'agent');
         $this->access->assert($admin, $request->tenant, 'ai.operations.approve');
 
-        DB::transaction(function () use ($approval, $admin, $request, $reason): void {
+        $complete = false;
+        DB::transaction(function () use ($approval, $admin, $request, $reason, &$complete): void {
             $locked = AiApproval::query()->whereKey($approval->id)->lockForUpdate()->firstOrFail();
             if ($locked->status !== 'pending') {
                 abort(409, 'This approval is no longer pending.');
@@ -272,14 +280,32 @@ final class InstructionPipeline
                 abort(409, 'The request changed, so this approval is no longer valid.');
             }
 
+            $this->approvals->ensureSteps($locked);
+            $complete = $this->approvals->recordStepDecision($locked->fresh(), $admin, 'approved', $reason);
+            if (! $complete) {
+                $locked = $locked->fresh();
+                $locked->decision_reason = $reason;
+                $locked->save();
+
+                return;
+            }
+
+            $locked = $locked->fresh();
             $locked->status = 'approved';
             $locked->approved_by = $admin->id;
+            $locked->decision = 'approved';
             $locked->decision_reason = $reason;
             $locked->save();
             $fresh = $request->fresh();
             $this->ensureKey($fresh);
             $this->states->transition($fresh, 'ready', 'Approved by '.$admin->username.'.', $admin);
         });
+
+        if (! $complete) {
+            $this->say($request->conversation, 'assistant', 'assistant', 'Partial approval recorded. Additional approval steps are still required.');
+
+            return $request->fresh();
+        }
 
         return $this->executeWrite($request->fresh(), $admin, 'approved');
     }
@@ -291,8 +317,11 @@ final class InstructionPipeline
         if ($approval->status !== 'pending') {
             abort(409, 'This approval is no longer pending.');
         }
+        $this->approvals->ensureSteps($approval);
+        $this->approvals->recordStepDecision($approval, $admin, 'rejected', $reason);
         $approval->status = 'rejected';
         $approval->approved_by = $admin->id;
+        $approval->decision = 'rejected';
         $approval->decision_reason = $reason;
         $approval->save();
         $this->states->transition($request, 'cancelled', 'An approver rejected the operation.', $admin);
@@ -326,11 +355,38 @@ final class InstructionPipeline
 
     private function executeWrite(AiOperationRequest $request, Admin $admin, string $mode): AiOperationRequest
     {
-        $request->load('tenant.connector', 'conversation', 'initiator');
+        $request->load('tenant.connector', 'tenant.organization', 'conversation', 'initiator', 'agent');
+        if (! $request->tenant->hasValidMcpChannel()) {
+            $this->states->transition($request, 'failed', 'This SBU does not have a valid MCP channel.', $admin);
+            $this->say($request->conversation, 'assistant', 'execution_result', 'Execution stopped because this SBU does not have a valid MCP channel. Nothing was written.');
+
+            return $request->fresh();
+        }
         $initiator = $request->initiator;
         if (! $initiator instanceof Admin || ! $this->access->allows($initiator, $request->tenant, 'ai.operations.execute')) {
             $this->states->transition($request, 'failed', 'The person who started this request can no longer run it.', $admin);
             $this->say($request->conversation, 'assistant', 'execution_result', 'Execution stopped because permission was removed. Nothing new was written.');
+
+            return $request->fresh();
+        }
+
+        $risk = strtolower((string) ($request->risk_level ?? 'medium'));
+        $isFinancial = in_array($risk, ['high', 'critical'], true)
+            || str_contains((string) $request->intent, 'finance.')
+            || str_contains((string) $request->intent, 'payment');
+        $isComms = str_starts_with((string) $request->intent, 'communication.');
+        $gate = $this->emergency->evaluate(
+            $request->tenant->organization,
+            $request->tenant,
+            $request->agent,
+            true,
+            $isFinancial,
+            $isComms,
+        );
+        if ($gate['blocked']) {
+            $message = implode(' ', $gate['reasons']);
+            $this->states->transition($request, 'failed', $message, $admin);
+            $this->say($request->conversation, 'assistant', 'execution_result', $message.' Nothing was written.');
 
             return $request->fresh();
         }
@@ -428,7 +484,7 @@ final class InstructionPipeline
             $question = 'The retreat is free for those dates ('.$availability['calculated'].' before any seasonal adjustment). '.$question;
         }
 
-        $clarification = new AiClarification();
+        $clarification = new AiClarification;
         $clarification->tenant_id = $request->tenant_id;
         $clarification->conversation_id = $conversation->id;
         $clarification->operation_request_id = $request->id;
@@ -468,15 +524,18 @@ final class InstructionPipeline
             'risk_level' => $request->risk_level,
             'quote' => $availability,
         ];
-        $approval = new AiApproval();
+        $approval = new AiApproval;
         $approval->tenant_id = $request->tenant_id;
         $approval->operation_request_id = $request->id;
+        $approval->task_id = $request->task_id;
         $approval->requested_by = $admin->id;
         $approval->status = 'pending';
+        $approval->risk_level = (string) ($request->risk_level ?? 'medium');
         $approval->approval_snapshot = $snapshot;
         $approval->parameter_hash = (string) $request->parameter_hash;
         $approval->expires_at = now()->addDay();
         $approval->save();
+        $this->approvals->ensureSteps($approval);
 
         $this->states->transition($request, 'awaiting_approval', 'A person must approve this before it runs.', $admin);
         $total = is_array($availability) ? (string) ($availability['calculated'] ?? '') : '';
@@ -538,7 +597,7 @@ final class InstructionPipeline
             $data = ['success' => false, 'message' => (string) collect($exception->errors())->flatten()->first()];
         }
 
-        $step = new AiOperationStep();
+        $step = new AiOperationStep;
         $step->operation_request_id = $request->id;
         $step->step_number = (int) $request->steps()->count() + 1;
         $step->operation_name = $operation;
@@ -557,7 +616,7 @@ final class InstructionPipeline
         if (! in_array($request->status, ['escalated', 'cancelled', 'completed'], true)) {
             $this->states->transition($request, 'escalated', $message, $admin);
         }
-        $escalation = new AiEscalation();
+        $escalation = new AiEscalation;
         $escalation->tenant_id = $request->tenant_id;
         $escalation->conversation_id = $conversation->id;
         $escalation->operation_request_id = $request->id;
@@ -581,7 +640,7 @@ final class InstructionPipeline
 
     private function newRequest(AiConversation $conversation, Admin $admin, string $instruction): AiOperationRequest
     {
-        $request = new AiOperationRequest();
+        $request = new AiOperationRequest;
         $request->tenant_id = $conversation->tenant_id;
         $request->conversation_id = $conversation->id;
         $request->initiated_by = $admin->id;
@@ -749,7 +808,7 @@ final class InstructionPipeline
 
     private function storeExecution(AiOperationRequest $request, OperationResult $result, bool $verified): void
     {
-        $execution = new AiOperationExecution();
+        $execution = new AiOperationExecution;
         $execution->operation_request_id = $request->id;
         $execution->tenant_id = $request->tenant_id;
         $execution->connector_id = $request->tenant->connector?->id;
@@ -768,7 +827,7 @@ final class InstructionPipeline
         $short = (string) ($result->data['short_reference'] ?? '');
         $text = $reconciled
             ? 'The earlier request had already been saved. Reference '.$short.'. I did not create a second booking.'
-            : 'The Inner Cove confirmed the booking. Reference '.$short.'. Status: '.($result->data['status'] ?? 'pending').'. Total '.($result->data['total'] ?? '').'.';
+            : 'The business unit confirmed the booking. Reference '.$short.'. Status: '.($result->data['status'] ?? 'pending').'. Total '.($result->data['total'] ?? '').'.';
         $this->say($conversation, 'assistant', 'execution_result', trim($text), [
             'kind' => 'executed',
             'result' => $result->data,
@@ -781,7 +840,7 @@ final class InstructionPipeline
      */
     private function say(AiConversation $conversation, string $role, string $type, string $content, array $structured = []): void
     {
-        $message = new AiMessage();
+        $message = new AiMessage;
         $message->conversation_id = $conversation->id;
         $message->tenant_id = $conversation->tenant_id;
         $message->role = $role;

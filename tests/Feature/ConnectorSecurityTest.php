@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\SimBooking;
 use Illuminate\Support\Str;
 use Tests\PlatformTestCase;
+use Tests\Support\FakeSbuMcp;
 use WittyGekko\SbuConnector\Security\RequestSigner;
 
 class ConnectorSecurityTest extends PlatformTestCase
@@ -16,11 +17,13 @@ class ConnectorSecurityTest extends PlatformTestCase
 
         $this->postJson('/api/ai/v1/operations/execute', $this->payload($tenant->id))
             ->assertUnauthorized();
+        $this->assertSame(0, FakeSbuMcp::bookingCount());
         $this->assertSame(0, SimBooking::query()->count());
 
         $this->signed('POST', '/api/ai/v1/operations/validate', $this->payload($tenant->id), $admin->id, $tenant->id)
             ->assertOk()
             ->assertJsonPath('success', true);
+        $this->assertSame(0, FakeSbuMcp::bookingCount());
         $this->assertSame(0, SimBooking::query()->count());
     }
 
@@ -43,17 +46,40 @@ class ConnectorSecurityTest extends PlatformTestCase
         $this->signed('POST', '/api/ai/v1/operations/execute', $payload, $admin->id, $tenant->id)
             ->assertOk()
             ->assertJsonPath('success', true);
-        $this->assertSame(1, SimBooking::query()->count());
+        $this->assertSame(1, FakeSbuMcp::bookingCount());
+        $this->assertSame(0, SimBooking::query()->count());
 
         $this->signed('POST', '/api/ai/v1/operations/execute', $payload, $admin->id, $tenant->id)
             ->assertOk();
-        $this->assertSame(1, SimBooking::query()->count());
+        $this->assertSame(1, FakeSbuMcp::bookingCount());
 
         $changed = $payload;
         $changed['parameters']['guests'] = 4;
         $this->signed('POST', '/api/ai/v1/operations/execute', $changed, $admin->id, $tenant->id)
             ->assertStatus(409);
-        $this->assertSame(1, SimBooking::query()->count());
+        $this->assertSame(1, FakeSbuMcp::bookingCount());
+        $this->assertSame(0, SimBooking::query()->count());
+    }
+
+    public function test_a_signed_write_without_a_valid_mcp_channel_is_rejected(): void
+    {
+        $tenant = $this->makeTenant('the-inner-cove', true, false);
+        $admin = $this->makeAdmin();
+        $payload = $this->payload($tenant->id);
+        $payload['operation'] = 'booking.create';
+        $payload['parameters'] = [
+            'name' => 'Maria Santos',
+            'email' => 'maria.santos@example.test',
+            'mobile' => '09171234567',
+            'arrival' => '2026-12-10',
+            'departure' => '2026-12-12',
+            'guests' => 6,
+        ];
+
+        $this->signed('POST', '/api/ai/v1/operations/execute', $payload, $admin->id, $tenant->id)
+            ->assertStatus(409);
+        $this->assertSame(0, FakeSbuMcp::bookingCount());
+        $this->assertSame(0, SimBooking::query()->count());
     }
 
     public function test_a_replayed_nonce_is_rejected(): void

@@ -54,8 +54,11 @@ echo "== migrate and seed"
 php artisan migrate --force
 php artisan db:seed --force
 php artisan storage:link || true
+php artisan optimize:clear
 php artisan config:cache
+php artisan route:cache
 php artisan view:cache
+php artisan queue:restart
 
 chmod -R ug+rwx storage bootstrap/cache
 echo "== done"

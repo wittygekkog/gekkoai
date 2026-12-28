@@ -56,7 +56,7 @@
         @foreach ($connectors as $tenant)
             <div class="field-row">
                 <span><i class="bi bi-plug"></i> {{ $tenant->name }}</span>
-                <span class="badge-soft {{ $tenant->connector?->mode === 'simulation' ? 'badge-wait' : 'badge-ok' }}">{{ $tenant->connector->status ?? 'missing' }}</span>
+                <span class="badge-soft {{ $tenant->hasValidMcpChannel() ? 'badge-ok' : 'badge-wait' }}">{{ $tenant->connector->status ?? 'missing' }}</span>
             </div>
         @endforeach
     </section>

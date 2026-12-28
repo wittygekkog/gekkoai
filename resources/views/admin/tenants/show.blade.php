@@ -11,11 +11,14 @@
 </div>
 <div class="gk-grid" style="grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));">
     <section class="gk-card">
-        <h2 class="block-title">Connector</h2>
+        <h2 class="block-title">MCP channel</h2>
         <div class="field-row"><span>Mode</span><strong>{{ $tenant->connector->mode ?? 'missing' }}</strong></div>
-        <div class="field-row"><span>Base URL</span><strong>{{ $tenant->connector->base_url ?? '—' }}</strong></div>
+        <div class="field-row"><span>MCP URL</span><strong>{{ $tenant->connector->base_url ?? '—' }}</strong></div>
         <div class="field-row"><span>Status</span><strong>{{ $tenant->connector->status ?? '—' }}</strong></div>
-        <p class="muted mb-0 mt-2">Simulation does not call the SBU application or its database.</p>
+        <p class="muted mb-0 mt-2">This SBU can be selected only when the MCP channel is valid.</p>
+        @if ($tenant->connector)
+            <a class="btn btn-sm btn-outline-secondary mt-2" href="{{ route('admin.connectors.edit', $tenant->connector) }}">Configure MCP</a>
+        @endif
     </section>
     <section class="gk-card">
         <h2 class="block-title">Registered operations</h2>

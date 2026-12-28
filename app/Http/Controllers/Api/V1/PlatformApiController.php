@@ -9,6 +9,7 @@ use App\Models\AiApproval;
 use App\Models\AiClarification;
 use App\Models\AiConversation;
 use App\Models\AiEscalation;
+use App\Models\AiFeedback;
 use App\Models\AiKnowledgeDocument;
 use App\Models\AiLogicItem;
 use App\Models\AiOperationRequest;
@@ -20,11 +21,12 @@ use App\Services\LogicService;
 use App\Services\Mobile\PlatformPayload;
 use App\Services\ObjectiveChatService;
 use App\Services\ObjectiveService;
-use App\Services\RuleChatService;
 use App\Services\Operations\InstructionPipeline;
+use App\Services\RuleChatService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -47,7 +49,7 @@ class PlatformApiController extends Controller
 
     public function tenants(Request $request): JsonResponse
     {
-        $tenants = $this->access->tenantsFor($this->admin($request))
+        $tenants = $this->access->selectableTenantsFor($this->admin($request))
             ->map(fn (Tenant $tenant): array => $this->payload->tenant($tenant))
             ->values();
 
@@ -71,7 +73,8 @@ class PlatformApiController extends Controller
         $data = $request->validate(['tenant_id' => ['required', 'uuid']]);
         $tenant = $this->tenant($request, $data['tenant_id']);
         $this->access->assert($this->admin($request), $tenant, 'ai.chat.use');
-        $conversation = new AiConversation();
+        $this->access->assertSelectable($this->admin($request), $tenant);
+        $conversation = new AiConversation;
         $conversation->tenant_id = $tenant->id;
         $conversation->user_id = $this->admin($request)->id;
         $conversation->title = 'New conversation';
@@ -515,7 +518,7 @@ class PlatformApiController extends Controller
         ]);
         $tenant = $this->tenant($request, $data['tenant_id']);
         $this->access->assert($this->admin($request), $tenant, 'ai.chat.use');
-        $feedback = new \App\Models\AiFeedback();
+        $feedback = new AiFeedback;
         $feedback->fill($data);
         $feedback->submitted_by = $this->admin($request)->id;
         $feedback->review_status = 'pending';
@@ -535,11 +538,11 @@ class PlatformApiController extends Controller
     }
 
     /**
-     * @return \Illuminate\Support\Collection<int, string>
+     * @return Collection<int, string>
      */
-    private function tenantIds(Request $request): \Illuminate\Support\Collection
+    private function tenantIds(Request $request): Collection
     {
-        $allowed = $this->access->tenantsFor($this->admin($request))->pluck('id');
+        $allowed = $this->access->selectableTenantsFor($this->admin($request))->pluck('id');
         $selected = $request->query('tenant_id');
         if (! is_string($selected) || $selected === '' || $selected === 'all') {
             return $allowed->values();
@@ -601,7 +604,7 @@ class PlatformApiController extends Controller
 
     private function tenant(Request $request, string $id): Tenant
     {
-        $tenant = $this->access->tenantsFor($this->admin($request))->firstWhere('id', $id);
+        $tenant = $this->access->selectableTenantsFor($this->admin($request))->firstWhere('id', $id);
         if (! $tenant instanceof Tenant) {
             abort(403, 'You do not have access to this business unit.');
         }
@@ -611,7 +614,9 @@ class PlatformApiController extends Controller
 
     private function guardConversation(Request $request, AiConversation $conversation, string $permission = 'tenants.view'): void
     {
+        $conversation->loadMissing('tenant.connector');
         $this->access->assert($this->admin($request), $conversation->tenant, $permission);
+        $this->access->assertSelectable($this->admin($request), $conversation->tenant);
     }
 
     /**

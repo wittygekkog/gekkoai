@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\Connectors\Mcp\McpChannel;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -25,8 +26,13 @@ class TenantConnector extends Model
         return $this->belongsTo(Tenant::class);
     }
 
-    public function isLive(): bool
+    public function isMcp(): bool
     {
-        return $this->mode === 'live';
+        return $this->mode === 'mcp';
+    }
+
+    public function isReady(): bool
+    {
+        return app(McpChannel::class)->isValid($this);
     }
 }

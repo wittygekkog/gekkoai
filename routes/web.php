@@ -4,16 +4,17 @@ use App\Http\Controllers\Admin\AccessController;
 use App\Http\Controllers\Admin\AgentController;
 use App\Http\Controllers\Admin\AgentTemplateController;
 use App\Http\Controllers\Admin\DashboardController;
-use App\Http\Controllers\Admin\TaskController;
 use App\Http\Controllers\Admin\DeployController;
+use App\Http\Controllers\Admin\EmergencyControlController;
 use App\Http\Controllers\Admin\KnowledgeController;
 use App\Http\Controllers\Admin\LogicController;
-use App\Http\Controllers\Admin\ObjectiveController;
 use App\Http\Controllers\Admin\LoginController;
+use App\Http\Controllers\Admin\ObjectiveController;
 use App\Http\Controllers\Admin\PasswordController;
 use App\Http\Controllers\Admin\ReviewController;
 use App\Http\Controllers\Admin\SettingController;
 use App\Http\Controllers\Admin\SystemController;
+use App\Http\Controllers\Admin\TaskController;
 use App\Http\Controllers\Admin\TenantController;
 use App\Http\Controllers\Admin\WorkspaceController;
 use Illuminate\Support\Facades\Route;
@@ -62,11 +63,16 @@ Route::middleware(['auth:admin', 'admin.active', 'password.changed'])->group(fun
     Route::post('/admin/operations/{operation}/cancel', [ReviewController::class, 'cancel'])->name('admin.operations.cancel');
 
     Route::get('/admin/approvals', [ReviewController::class, 'approvals'])->name('admin.approvals.index');
+    Route::get('/admin/approvals/{approval}', [ReviewController::class, 'showApproval'])->name('admin.approvals.show');
     Route::post('/admin/approvals/{approval}/approve', [ReviewController::class, 'approve'])->name('admin.approvals.approve');
     Route::post('/admin/approvals/{approval}/reject', [ReviewController::class, 'reject'])->name('admin.approvals.reject');
 
     Route::get('/admin/escalations', [ReviewController::class, 'escalations'])->name('admin.escalations.index');
     Route::post('/admin/escalations/{escalation}/resolve', [ReviewController::class, 'resolveEscalation'])->name('admin.escalations.resolve');
+
+    Route::get('/admin/emergency', [EmergencyControlController::class, 'index'])->name('admin.emergency.index');
+    Route::post('/admin/emergency', [EmergencyControlController::class, 'store'])->name('admin.emergency.store');
+    Route::post('/admin/emergency/{control}/clear', [EmergencyControlController::class, 'clear'])->name('admin.emergency.clear');
 
     Route::get('/admin/tenants', [TenantController::class, 'index'])->name('admin.tenants.index');
     Route::get('/admin/tenants/create', [TenantController::class, 'create'])->name('admin.tenants.create');
@@ -76,6 +82,8 @@ Route::middleware(['auth:admin', 'admin.active', 'password.changed'])->group(fun
     Route::patch('/admin/tenants/{tenant}', [TenantController::class, 'update'])->name('admin.tenants.update');
 
     Route::get('/admin/connectors', [SystemController::class, 'connectors'])->name('admin.connectors.index');
+    Route::get('/admin/connectors/{connector}/edit', [SystemController::class, 'editConnector'])->name('admin.connectors.edit');
+    Route::patch('/admin/connectors/{connector}', [SystemController::class, 'updateConnector'])->name('admin.connectors.update');
     Route::post('/admin/connectors/{connector}/health', [SystemController::class, 'health'])->name('admin.connectors.health');
     Route::get('/admin/models', [SystemController::class, 'models'])->name('admin.models.index');
     Route::post('/admin/models', [SystemController::class, 'storeModel'])->name('admin.models.store');
@@ -114,11 +122,14 @@ Route::middleware(['auth:admin', 'admin.active', 'password.changed'])->group(fun
         Route::get('/admin/agents/{agent}/knowledge', [AgentController::class, 'knowledge'])->name('admin.agents.knowledge');
         Route::post('/admin/agents/{agent}/knowledge', [AgentController::class, 'updateKnowledge'])->name('admin.agents.knowledge.update');
         Route::get('/admin/agents/{agent}/schedules', [AgentController::class, 'schedules'])->name('admin.agents.schedules');
+        Route::post('/admin/agents/{agent}/schedules', [AgentController::class, 'storeSchedule'])->name('admin.agents.schedules.store');
+        Route::post('/admin/agents/{agent}/schedules/{schedule}/toggle', [AgentController::class, 'toggleSchedule'])->name('admin.agents.schedules.toggle');
         Route::get('/admin/agents/{agent}/tasks', [AgentController::class, 'tasks'])->name('admin.agents.tasks');
         Route::get('/admin/agents/{agent}/conversations', [AgentController::class, 'conversations'])->name('admin.agents.conversations');
         Route::get('/admin/agents/{agent}/performance', [AgentController::class, 'performance'])->name('admin.agents.performance');
         Route::get('/admin/agents/{agent}/logs', [AgentController::class, 'logs'])->name('admin.agents.logs');
         Route::get('/admin/agents/{agent}/test', [AgentController::class, 'test'])->name('admin.agents.test');
+        Route::post('/admin/agents/{agent}/test', [AgentController::class, 'runTest'])->name('admin.agents.test.run');
         Route::post('/admin/agents/{agent}/activate', [AgentController::class, 'activate'])->name('admin.agents.activate');
         Route::post('/admin/agents/{agent}/pause', [AgentController::class, 'pause'])->name('admin.agents.pause');
         Route::post('/admin/agents/{agent}/resume', [AgentController::class, 'resume'])->name('admin.agents.resume');

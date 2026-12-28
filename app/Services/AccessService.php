@@ -7,6 +7,7 @@ namespace App\Services;
 use App\Models\Admin;
 use App\Models\Tenant;
 use App\Models\TenantUser;
+use App\Services\Connectors\Mcp\McpChannel;
 use Illuminate\Support\Collection;
 
 /**
@@ -146,6 +147,10 @@ final class AccessService
             return $ids->values();
         }
         abort_unless($ids->contains($selected), 403);
+        $tenant = $this->tenantsFor($admin)->firstWhere('id', $selected);
+        if (! $tenant instanceof Tenant || ! $tenant->hasValidMcpChannel()) {
+            return $ids->values();
+        }
 
         return collect([$selected]);
     }
@@ -155,7 +160,7 @@ final class AccessService
      */
     public function tenantsFor(Admin $admin): Collection
     {
-        $query = Tenant::query()->orderBy('name');
+        $query = Tenant::query()->with('connector')->orderBy('name');
         if ($admin->isSuperAdmin() || $admin->access_scope === 'platform') {
             return $query->get();
         }
@@ -166,5 +171,25 @@ final class AccessService
             ->pluck('tenant_id');
 
         return $query->whereIn('id', $ids)->get();
+    }
+
+    /**
+     * SBUs that may be opened as a workspace. Missing or unhealthy MCP channels are excluded.
+     *
+     * @return Collection<int, Tenant>
+     */
+    public function selectableTenantsFor(Admin $admin): Collection
+    {
+        $channel = app(McpChannel::class);
+
+        return $this->tenantsFor($admin)
+            ->filter(fn (Tenant $tenant): bool => $channel->isValid($tenant->connector))
+            ->values();
+    }
+
+    public function assertSelectable(Admin $admin, Tenant $tenant): void
+    {
+        $this->assert($admin, $tenant, 'tenants.view');
+        abort_unless($tenant->hasValidMcpChannel(), 403, 'This SBU cannot be selected until its MCP channel is valid.');
     }
 }

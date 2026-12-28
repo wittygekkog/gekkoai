@@ -67,6 +67,10 @@ php artisan migrate --seed
 
 The seeder loads the bootstrap administrators, settings, the six business units, and example logs, flags, data, and logic rules. Automated tests keep using an in-memory SQLite database.
 
+## GitHub autodeploy
+
+A push to `main` on `wittygekkog/gekkoai` should call `POST https://gekkoai.wittygekko.com/github/deploy`. The webhook checks `X-Hub-Signature-256` against `GITHUB_WEBHOOK_SECRET`, fetches `main`, then runs `composer install --no-dev --optimize-autoloader`, `php artisan migrate --force`, `php artisan db:seed --force`, `php artisan storage:link`, `php artisan optimize:clear`, `php artisan config:cache`, `php artisan route:cache`, `php artisan view:cache`, and `php artisan queue:restart`. Set `GITHUB_DEPLOY_TOKEN` for an HTTPS remote, or `GITHUB_DEPLOY_URL=git@github.com:wittygekkog/gekkoai.git` with a read-only deploy key. Never commit those values.
+
 ## Mobile API
 
 Native clients use `/api/v1` (`routes/api.php`). These routes are stateless. They do not use the admin session or CSRF. Web administration routes are unchanged.

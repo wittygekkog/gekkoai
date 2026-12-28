@@ -9,6 +9,7 @@ use App\Models\Agent;
 use App\Models\AgentPermission;
 use App\Models\AgentToolAssignment;
 use App\Models\AgentVersion;
+use App\Models\EmergencyControlEvent;
 use App\Models\Organization;
 use App\Models\Tenant;
 use App\Services\AccessService;
@@ -36,14 +37,15 @@ final class AgentService
         return DB::transaction(function () use ($admin, $organization, $data): Agent {
             $tenant = null;
             if (! empty($data['tenant_id'])) {
-                $tenant = Tenant::query()->findOrFail($data['tenant_id']);
+                $tenant = Tenant::query()->with('connector')->findOrFail($data['tenant_id']);
                 $this->access->assert($admin, $tenant, 'ai.agents.manage');
+                $this->access->assertSelectable($admin, $tenant);
                 abort_unless($tenant->organization_id === null || $tenant->organization_id === $organization->id, 422);
             } else {
                 abort_unless($admin->isSuperAdmin() || $admin->access_scope === 'platform', 403);
             }
 
-            $agent = new Agent();
+            $agent = new Agent;
             $agent->organization_id = $organization->id;
             $agent->tenant_id = $tenant?->id;
             $agent->department_id = $data['department_id'] ?? null;
@@ -177,6 +179,18 @@ final class AgentService
         $agent->status = Agent::STATUS_PAUSED;
         $agent->operational_status = 'emergency_stop';
         $agent->save();
+
+        // Mirror into structured emergency controls so ExecutionPolicyService/executeWrite see it.
+        app(EmergencyControlService::class)->activate(
+            $admin,
+            EmergencyControlEvent::TYPE_PAUSE_AGENT,
+            $reason,
+            'agent',
+            $agent->organization_id,
+            $agent->tenant_id,
+            $agent->id,
+        );
+
         $this->audit->log($agent->tenant_id, $admin->id, 'agent.emergency_stop', 'agent', $agent->id, null, [
             'reason' => $reason,
         ]);
@@ -202,14 +216,14 @@ final class AgentService
             $copy->save();
 
             foreach ($agent->permissions as $permission) {
-                $row = new AgentPermission();
+                $row = new AgentPermission;
                 $row->agent_id = $copy->id;
                 $row->permission_key = $permission->permission_key;
                 $row->granted = $permission->granted;
                 $row->save();
             }
             foreach ($agent->toolAssignments as $tool) {
-                $row = new AgentToolAssignment();
+                $row = new AgentToolAssignment;
                 $row->agent_id = $copy->id;
                 $row->tool_slug = $tool->tool_slug;
                 $row->tool_version = $tool->tool_version;
@@ -236,7 +250,7 @@ final class AgentService
                 if (! is_string($key) || $key === '') {
                     continue;
                 }
-                $row = new AgentPermission();
+                $row = new AgentPermission;
                 $row->agent_id = $agent->id;
                 $row->permission_key = $key;
                 $row->granted = true;
@@ -259,7 +273,7 @@ final class AgentService
                 if (! is_string($slug) || $slug === '') {
                     continue;
                 }
-                $row = new AgentToolAssignment();
+                $row = new AgentToolAssignment;
                 $row->agent_id = $agent->id;
                 $row->tool_slug = $slug;
                 $row->enabled = true;
@@ -315,7 +329,7 @@ final class AgentService
 
     public function snapshot(Agent $agent, Admin $admin, string $notes): AgentVersion
     {
-        $version = new AgentVersion();
+        $version = new AgentVersion;
         $version->agent_id = $agent->id;
         $version->version = (int) $agent->config_version;
         $version->snapshot = $agent->attributesToArray();

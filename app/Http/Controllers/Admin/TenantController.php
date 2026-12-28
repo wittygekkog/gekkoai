@@ -40,19 +40,21 @@ class TenantController extends Controller
     {
         abort_unless($request->user('admin')->isSuperAdmin() || $request->user('admin')->access_scope === 'platform', 403);
         $data = $this->validated($request);
-        $tenant = new Tenant();
+        $tenant = new Tenant;
         $tenant->fill($data);
         $tenant->slug = Str::slug($data['slug'] ?: $data['name']);
         $this->storeLogo($request, $tenant);
         $tenant->save();
-        $connector = new TenantConnector();
+        $connector = new TenantConnector;
         $connector->tenant_id = $tenant->id;
-        $connector->mode = 'simulation';
-        $connector->status = 'simulation';
-        $connector->base_url = 'simulation://'.$tenant->slug;
+        $connector->mode = 'mcp';
+        $connector->authentication_type = 'bearer';
+        $connector->connector_version = 'mcp-1.0';
+        $connector->status = 'not_configured';
+        $connector->base_url = null;
         $connector->save();
 
-        return redirect()->route('admin.tenants.show', $tenant)->with('success', 'Business unit created. Connector is in simulation mode.');
+        return redirect()->route('admin.connectors.edit', $connector)->with('success', 'Business unit created. Configure its MCP channel before it can be selected.');
     }
 
     public function show(Request $request, Tenant $tenant): View

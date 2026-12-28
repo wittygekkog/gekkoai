@@ -26,7 +26,7 @@ class WorkspaceController extends Controller
     {
         $tenant = $this->selectedTenant($request);
         if ($tenant === null) {
-            return view('admin.workspace.empty', ['tenants' => $this->access->tenantsFor($request->user('admin'))]);
+            return view('admin.workspace.empty', ['tenants' => $this->access->selectableTenantsFor($request->user('admin'))]);
         }
         $conversation = AiConversation::query()
             ->where('tenant_id', $tenant->id)
@@ -42,8 +42,9 @@ class WorkspaceController extends Controller
     public function start(Request $request): RedirectResponse
     {
         $data = $request->validate(['tenant_id' => ['required', 'uuid']]);
-        $tenant = Tenant::query()->findOrFail($data['tenant_id']);
+        $tenant = Tenant::query()->with('connector')->findOrFail($data['tenant_id']);
         $this->access->assert($request->user('admin'), $tenant, 'ai.chat.use');
+        $this->access->assertSelectable($request->user('admin'), $tenant);
         $request->session()->put('selected_tenant_id', $tenant->id);
 
         return redirect()->route('admin.workspace.show', $this->makeConversation($request, $tenant));
@@ -54,7 +55,7 @@ class WorkspaceController extends Controller
         $this->guard($request, $conversation);
         $request->session()->put('selected_tenant_id', $conversation->tenant_id);
         $conversation->load(['messages', 'tenant.connector', 'tenant.operations', 'operations.approvals', 'operations.steps']);
-        $tenants = $this->access->tenantsFor($request->user('admin'));
+        $tenants = $this->access->selectableTenantsFor($request->user('admin'));
         $conversations = AiConversation::query()
             ->where('tenant_id', $conversation->tenant_id)
             ->latest('updated_at')
@@ -141,7 +142,7 @@ class WorkspaceController extends Controller
 
     private function selectedTenant(Request $request): ?Tenant
     {
-        $tenants = $this->access->tenantsFor($request->user('admin'));
+        $tenants = $this->access->selectableTenantsFor($request->user('admin'));
         $selected = $request->session()->get('selected_tenant_id');
         if (is_string($selected) && $selected !== 'all') {
             $tenant = $tenants->firstWhere('id', $selected);
@@ -156,7 +157,8 @@ class WorkspaceController extends Controller
     private function makeConversation(Request $request, Tenant $tenant): AiConversation
     {
         $this->access->assert($request->user('admin'), $tenant, 'ai.chat.use');
-        $conversation = new AiConversation();
+        $this->access->assertSelectable($request->user('admin'), $tenant);
+        $conversation = new AiConversation;
         $conversation->tenant_id = $tenant->id;
         $conversation->user_id = $request->user('admin')->id;
         $conversation->title = 'New conversation';
@@ -170,6 +172,8 @@ class WorkspaceController extends Controller
 
     private function guard(Request $request, AiConversation $conversation, string $permission = 'tenants.view'): void
     {
+        $conversation->loadMissing('tenant.connector');
         $this->access->assert($request->user('admin'), $conversation->tenant, $permission);
+        $this->access->assertSelectable($request->user('admin'), $conversation->tenant);
     }
 }

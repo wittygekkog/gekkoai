@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\Connectors\Mcp\McpChannel;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -47,5 +48,12 @@ class Tenant extends Model
     public function getRouteKeyName(): string
     {
         return 'id';
+    }
+
+    public function hasValidMcpChannel(): bool
+    {
+        $this->loadMissing('connector');
+
+        return app(McpChannel::class)->isValid($this->connector);
     }
 }

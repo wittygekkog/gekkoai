@@ -2,14 +2,15 @@
 
 namespace Tests\Feature;
 
+use App\Models\Admin;
 use App\Models\AiKnowledgeDocument;
 use App\Models\AiLogicItem;
 use App\Models\AiOperationRequest;
-use App\Models\SimBooking;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Tests\PlatformTestCase;
+use Tests\Support\FakeSbuMcp;
 
 class MobileApiTest extends PlatformTestCase
 {
@@ -95,7 +96,7 @@ class MobileApiTest extends PlatformTestCase
         $sent->assertJsonPath('data.latest_operation.intent', 'booking.create');
         $sent->assertJsonPath('data.latest_operation.status', 'awaiting_clarification');
         $this->assertSame(1, AiOperationRequest::query()->count());
-        $this->assertSame(0, SimBooking::query()->count());
+        $this->assertSame(0, FakeSbuMcp::bookingCount());
         $messageIds = collect($sent->json('data.messages'))->pluck('id');
         $this->assertSame($messageIds->count(), $messageIds->unique()->count());
 
@@ -103,7 +104,7 @@ class MobileApiTest extends PlatformTestCase
         $this->withToken($token)->getJson('/api/v1/conversations/'.$conversationId.'/logic')->assertOk()
             ->assertJsonPath('data.intent', 'booking.create');
         $this->assertSame(1, AiOperationRequest::query()->count());
-        $this->assertSame(0, SimBooking::query()->count());
+        $this->assertSame(0, FakeSbuMcp::bookingCount());
     }
 
     public function test_audio_upload_does_not_execute_a_booking(): void
@@ -124,7 +125,7 @@ class MobileApiTest extends PlatformTestCase
             ->assertJsonPath('data.transcription.transcript', null);
 
         $this->assertSame(0, AiOperationRequest::query()->count());
-        $this->assertSame(0, SimBooking::query()->count());
+        $this->assertSame(0, FakeSbuMcp::bookingCount());
     }
 
     public function test_configured_speech_fills_the_transcript_without_creating_a_booking(): void
@@ -158,7 +159,7 @@ class MobileApiTest extends PlatformTestCase
             && $request->hasHeader('Authorization', 'Bearer test-key'));
 
         $this->assertSame(0, AiOperationRequest::query()->count());
-        $this->assertSame(0, SimBooking::query()->count());
+        $this->assertSame(0, FakeSbuMcp::bookingCount());
     }
 
     public function test_a_viewer_cannot_send_and_cannot_read_another_tenants_conversation(): void
@@ -422,7 +423,7 @@ class MobileApiTest extends PlatformTestCase
             ->assertJsonPath('data.document.content', 'Quiet hours start at 21:00.');
     }
 
-    private function tokenFor(\App\Models\Admin $admin): string
+    private function tokenFor(Admin $admin): string
     {
         return (string) $this->postJson('/api/v1/auth/login', [
             'email' => $admin->email,

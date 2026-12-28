@@ -3,7 +3,7 @@
 return [
     'timezone' => env('GEKKO_DEFAULT_TIMEZONE', 'Asia/Manila'),
 
-    // Writes stay in simulation until a connector mode is switched to live on purpose.
+    // MCP writes stay off until this flag is turned on on purpose.
     'allow_live_connectors' => (bool) env('GEKKO_ALLOW_LIVE_CONNECTORS', false),
 
     // Test hook. Production must leave this false.

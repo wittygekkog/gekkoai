@@ -4,7 +4,7 @@
 @section('content')
 <div class="gk-card">
     <h1 class="h4 mb-2">GitHub deploy</h1>
-    <p class="mb-3">A push webhook at <code>POST /github/deploy</code> fetches <code>main</code> and resets this application to <code>FETCH_HEAD</code>. The screen does not run git.</p>
+    <p class="mb-3">A push webhook at <code>POST /github/deploy</code> fetches <code>main</code>, resets this application to that commit, then runs Composer, migrations, seeders, and cache rebuilds. The screen does not run git.</p>
 
     <div class="table-responsive">
         <table class="table table-striped table-bordered align-middle gk-table mb-3">
@@ -27,7 +27,19 @@
                 </tr>
                 <tr>
                     <th class="fit">Commands</th>
-                    <td><code>git fetch &lt;token-url&gt; main</code>, then <code>git reset --hard FETCH_HEAD</code></td>
+                    <td>
+                        <code>git fetch</code>,
+                        <code>git reset --hard origin/main</code>,
+                        <code>composer install --no-dev --optimize-autoloader</code>,
+                        <code>php artisan migrate --force</code>,
+                        <code>php artisan db:seed --force</code>,
+                        <code>php artisan storage:link</code>,
+                        <code>php artisan optimize:clear</code>,
+                        <code>php artisan config:cache</code>,
+                        <code>php artisan route:cache</code>,
+                        <code>php artisan view:cache</code>,
+                        <code>php artisan queue:restart</code>
+                    </td>
                 </tr>
             </tbody>
         </table>

@@ -126,7 +126,7 @@ class AccessTest extends PlatformTestCase
         config([
             'services.github.webhook_secret' => $secret,
             'services.github.deploy_token' => '',
-            'services.github.deploy_owner' => 'mansouranos',
+            'services.github.deploy_owner' => 'wittygekkog',
             'services.github.deploy_repo' => 'gekkoai',
         ]);
 
@@ -136,7 +136,22 @@ class AccessTest extends PlatformTestCase
             'HTTP_X_HUB_SIGNATURE_256' => 'sha256='.hash_hmac('sha256', $payload, $secret),
         ], $payload)
             ->assertStatus(503)
-            ->assertJsonPath('message', 'Deploy token not configured');
+            ->assertJsonPath('message', 'An https GitHub remote needs GITHUB_DEPLOY_TOKEN. Prefer an SSH deploy key so the token is not required.');
+    }
+
+    public function test_a_signed_ping_does_not_deploy(): void
+    {
+        $secret = 'test-webhook-secret';
+        $payload = '{"zen":"keep it logically awesome"}';
+        config(['services.github.webhook_secret' => $secret, 'services.github.deploy_token' => '']);
+
+        $this->call('POST', '/github/deploy', [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_ACCEPT' => 'application/json',
+            'HTTP_X_HUB_SIGNATURE_256' => 'sha256='.hash_hmac('sha256', $payload, $secret),
+        ], $payload)
+            ->assertOk()
+            ->assertJsonPath('status', 'ok');
     }
 
     public function test_only_a_superadmin_can_open_the_deploy_page(): void
@@ -149,7 +164,8 @@ class AccessTest extends PlatformTestCase
             ->get('/github/deploy')
             ->assertOk()
             ->assertSee('POST /github/deploy')
-            ->assertSee('mansouranos/gekkoai');
+            ->assertSee('wittygekkog/gekkoai')
+            ->assertSee('composer install --no-dev --optimize-autoloader');
     }
 
     public function test_the_home_page_sends_guests_to_the_login_screen(): void

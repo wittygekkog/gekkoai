@@ -13,12 +13,12 @@ class TenantSeeder extends Seeder
     public function run(): void
     {
         $units = [
-            ['name' => 'The Inner Cove', 'slug' => 'the-inner-cove', 'description' => 'Accommodation and booking management. The first connected business unit, running in simulation until a live connector is approved.', 'operations' => true],
-            ['name' => 'Pearl Vista De Coron', 'slug' => 'pearl-vista', 'description' => 'Resort operations. No operations are enabled until its own connector is reviewed.', 'operations' => false],
-            ['name' => 'Ticketbooth.ph', 'slug' => 'ticketbooth', 'description' => 'Ticketing and event management. No operations are enabled until its own connector is reviewed.', 'operations' => false],
-            ['name' => 'Prestige Pass', 'slug' => 'prestige-pass', 'description' => 'RSVP and guest management. No operations are enabled until its own connector is reviewed.', 'operations' => false],
-            ['name' => 'Corondeli', 'slug' => 'corondeli', 'description' => 'Ordering and inventory management. No operations are enabled until its own connector is reviewed.', 'operations' => false],
-            ['name' => 'WittyGekko', 'slug' => 'wittygekko', 'description' => 'Internal operations, billing, CRM, and administration. No operations are enabled until its own connector is reviewed.', 'operations' => false],
+            ['name' => 'The Inner Cove', 'slug' => 'the-inner-cove', 'description' => 'Accommodation and booking management. Operations run through the Inner Cove MCP channel after a token and health check are saved.', 'mcp_url' => 'https://theinnercove.com/mcp/admin', 'operations' => true],
+            ['name' => 'Pearl Vista De Coron', 'slug' => 'pearl-vista', 'description' => 'Resort operations. This SBU stays unselectable until its MCP channel is valid.', 'mcp_url' => null, 'operations' => false],
+            ['name' => 'Ticketbooth.ph', 'slug' => 'ticketbooth', 'description' => 'Ticketing and event management. Operations stay off until the Ticketbooth MCP channel is reviewed.', 'mcp_url' => 'https://ticketbooth.ph/mcp/admin', 'operations' => false],
+            ['name' => 'Prestige Pass', 'slug' => 'prestige-pass', 'description' => 'RSVP and guest management. This SBU stays unselectable until its MCP channel is valid.', 'mcp_url' => null, 'operations' => false],
+            ['name' => 'Corondeli', 'slug' => 'corondeli', 'description' => 'Ordering and inventory management. This SBU stays unselectable until its MCP channel is valid.', 'mcp_url' => null, 'operations' => false],
+            ['name' => 'WittyGekko', 'slug' => 'wittygekko', 'description' => 'Internal operations, billing, CRM, and administration. This SBU stays unselectable until its MCP channel is valid.', 'mcp_url' => null, 'operations' => false],
         ];
 
         foreach ($units as $unit) {
@@ -36,12 +36,12 @@ class TenantSeeder extends Seeder
             TenantConnector::query()->firstOrCreate(
                 ['tenant_id' => $tenant->id],
                 [
-                    'base_url' => 'simulation://'.$tenant->slug,
-                    'mode' => 'simulation',
-                    'connector_version' => '1.0.0',
-                    'authentication_type' => 'hmac',
-                    'key_id' => 'sim-'.$tenant->slug,
-                    'status' => 'simulation',
+                    'base_url' => $unit['mcp_url'],
+                    'mode' => 'mcp',
+                    'connector_version' => 'mcp-1.0',
+                    'authentication_type' => 'bearer',
+                    'status' => 'not_configured',
+                    'last_health_message' => 'Save an MCP bearer token, then run a health check before this SBU can be selected.',
                 ],
             );
 

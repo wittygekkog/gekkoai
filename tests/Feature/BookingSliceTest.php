@@ -2,8 +2,8 @@
 
 namespace Tests\Feature;
 
-use App\Models\SimBooking;
 use Tests\PlatformTestCase;
+use Tests\Support\FakeSbuMcp;
 
 class BookingSliceTest extends PlatformTestCase
 {
@@ -34,7 +34,7 @@ class BookingSliceTest extends PlatformTestCase
         $this->assertContains('email', $operation->missing_fields);
         $this->assertContains('mobile', $operation->missing_fields);
         $this->assertLessThan(0.90, (float) $operation->confidence_score);
-        $this->assertSame(0, SimBooking::query()->count());
+        $this->assertSame(0, FakeSbuMcp::bookingCount());
 
         $this->get('/admin/workspace/'.$conversation->id)
             ->assertOk()
@@ -50,17 +50,17 @@ class BookingSliceTest extends PlatformTestCase
 
         $operation->refresh();
         $this->assertSame('awaiting_approval', $operation->status);
-        $this->assertSame(0, SimBooking::query()->count());
+        $this->assertSame(0, FakeSbuMcp::bookingCount());
 
         $approval = $operation->approvals()->where('status', 'pending')->firstOrFail();
         $this->post('/admin/approvals/'.$approval->id.'/approve', ['reason' => 'Checked the quote.'])
             ->assertRedirect();
 
-        $this->assertSame(1, SimBooking::query()->count());
-        $booking = SimBooking::query()->firstOrFail();
-        $this->assertSame('Maria Santos', $booking->guest_name);
-        $this->assertSame($arrival, $booking->arrival->toDateString());
-        $this->assertSame('pending', $booking->status);
+        $this->assertSame(1, FakeSbuMcp::bookingCount());
+        $booking = array_values(FakeSbuMcp::$bookings)[0];
+        $this->assertSame('Maria Santos', $booking['guest_name']);
+        $this->assertSame($arrival, $booking['arrival']);
+        $this->assertSame('pending', $booking['status']);
         $operation->refresh();
         $this->assertSame('completed', $operation->status);
 
@@ -68,12 +68,12 @@ class BookingSliceTest extends PlatformTestCase
             ->post('/admin/approvals/'.$approval->id.'/approve', ['reason' => 'Again'])
             ->assertRedirect('/admin/workspace/'.$conversation->id)
             ->assertSessionHas('error');
-        $this->assertSame(1, SimBooking::query()->count());
+        $this->assertSame(1, FakeSbuMcp::bookingCount());
 
         $this->post('/admin/workspace/'.$conversation->id.'/messages', [
             'body' => "Create a booking for Maria Santos from {$arrival} to {$departure} for six guests. Email maria.santos@example.test mobile 09171234567.",
         ])->assertRedirect();
-        $this->assertSame(1, SimBooking::query()->count());
+        $this->assertSame(1, FakeSbuMcp::bookingCount());
     }
 
     public function test_overlapping_dates_do_not_create_a_second_booking(): void
@@ -90,7 +90,7 @@ class BookingSliceTest extends PlatformTestCase
         ]);
         $approval = $first->operations()->firstOrFail()->approvals()->firstOrFail();
         $this->post('/admin/approvals/'.$approval->id.'/approve', ['reason' => 'Approved']);
-        $this->assertSame(1, SimBooking::query()->count());
+        $this->assertSame(1, FakeSbuMcp::bookingCount());
 
         $this->post('/admin/workspace', ['tenant_id' => $tenant->id]);
         $second = $tenant->conversations()->whereKeyNot($first->id)->firstOrFail();
@@ -99,7 +99,7 @@ class BookingSliceTest extends PlatformTestCase
         ])->assertRedirect();
 
         $this->assertSame('failed', $second->operations()->firstOrFail()->status);
-        $this->assertSame(1, SimBooking::query()->count());
+        $this->assertSame(1, FakeSbuMcp::bookingCount());
     }
 
     public function test_a_viewer_cannot_send_an_instruction(): void

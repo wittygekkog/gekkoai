@@ -45,7 +45,7 @@
                 <h1 class="h4 mb-1">{{ $conversation->title }}</h1>
                 <div class="muted">{{ $conversation->tenant->name }} · {{ $conversation->model_name }}</div>
             </div>
-            <span class="badge-soft badge-info">{{ $conversation->tenant->connector->mode ?? 'simulation' }}</span>
+            <span class="badge-soft badge-info">{{ $conversation->tenant->connector->mode ?? 'mcp' }}</span>
         </div>
         <div class="thread mt-3">
             @forelse ($conversation->messages as $message)

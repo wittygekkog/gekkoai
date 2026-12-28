@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\V1\BrandingController;
+use App\Http\Controllers\Api\V1\BusinessEventWebhookController;
 use App\Http\Controllers\Api\V1\MobileAuthController;
 use App\Http\Controllers\Api\V1\PlatformApiController;
 use App\Http\Controllers\Api\V1\TaskApiController;
@@ -16,6 +17,11 @@ Route::prefix('v1')->group(function (): void {
     Route::get('/branding', [BrandingController::class, 'show'])->name('api.v1.branding');
     Route::post('/auth/login', [MobileAuthController::class, 'login'])->middleware('throttle:login')->name('api.v1.login');
     Route::post('/auth/refresh', [MobileAuthController::class, 'refresh'])->middleware('throttle:login')->name('api.v1.refresh');
+
+    // Signed business-event webhooks (not Android). Gated by business-events-enabled.
+    Route::post('/webhooks/business-events/{connector}', [BusinessEventWebhookController::class, 'store'])
+        ->middleware('throttle:60,1')
+        ->name('api.v1.webhooks.business-events');
 
     Route::middleware('auth.api')->group(function (): void {
         Route::post('/auth/logout', [MobileAuthController::class, 'logout'])->name('api.v1.logout');

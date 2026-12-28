@@ -59,8 +59,9 @@ return [
     'github' => [
         'webhook_secret' => env('GITHUB_WEBHOOK_SECRET'),
         'deploy_token' => env('GITHUB_DEPLOY_TOKEN'),
-        'deploy_owner' => env('GITHUB_DEPLOY_OWNER', 'mansouranos'),
+        'deploy_owner' => env('GITHUB_DEPLOY_OWNER', 'wittygekkog'),
         'deploy_repo' => env('GITHUB_DEPLOY_REPO', 'gekkoai'),
+        'deploy_url' => env('GITHUB_DEPLOY_URL'),
     ],
 
 ];

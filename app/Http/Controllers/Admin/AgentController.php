@@ -7,18 +7,22 @@ use App\Http\Requests\Admin\AgentStoreRequest;
 use App\Http\Requests\Admin\AgentUpdateRequest;
 use App\Models\Admin;
 use App\Models\Agent;
+use App\Models\AgentSchedule;
 use App\Models\AgentTask;
 use App\Models\AgentTemplate;
 use App\Models\AgentVersion;
 use App\Models\AiKnowledgeDocument;
 use App\Models\Organization;
-use App\Models\Tenant;
 use App\Services\AccessService;
+use App\Services\Agents\AgentPlaygroundService;
+use App\Services\Agents\AgentScheduleRunner;
 use App\Services\Agents\AgentService;
 use App\Services\Agents\AgentTemplateService;
 use App\Services\Connectors\OperationCatalog;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use Illuminate\View\View;
 
 class AgentController extends Controller
@@ -27,6 +31,8 @@ class AgentController extends Controller
         private readonly AccessService $access,
         private readonly AgentService $agents,
         private readonly AgentTemplateService $templates,
+        private readonly AgentPlaygroundService $playground,
+        private readonly AgentScheduleRunner $scheduleRunner,
     ) {}
 
     public function index(Request $request): View
@@ -68,7 +74,7 @@ class AgentController extends Controller
                 'priority' => 100,
                 'status' => Agent::STATUS_DRAFT,
             ]),
-            'tenants' => $this->access->tenantsFor($admin),
+            'tenants' => $this->access->selectableTenantsFor($admin),
             'templates' => AgentTemplate::query()->where('status', 'active')->orderBy('name')->get(),
             'organizations' => Organization::query()->where('status', 'active')->orderBy('name')->get(),
             'supervisors' => Admin::query()->where('status', 1)->orderBy('name')->get(['id', 'name', 'username']),
@@ -103,7 +109,7 @@ class AgentController extends Controller
 
         return view('admin.agents.form', [
             'agent' => $agent,
-            'tenants' => $this->access->tenantsFor($request->user('admin')),
+            'tenants' => $this->access->selectableTenantsFor($request->user('admin')),
             'templates' => AgentTemplate::query()->where('status', 'active')->orderBy('name')->get(),
             'organizations' => Organization::query()->where('status', 'active')->orderBy('name')->get(),
             'supervisors' => Admin::query()->where('status', 1)->orderBy('name')->get(['id', 'name', 'username']),
@@ -208,12 +214,63 @@ class AgentController extends Controller
     public function schedules(Agent $agent): View
     {
         $this->authorize('view', $agent);
+        $schedules = AgentSchedule::query()
+            ->where('agent_id', $agent->id)
+            ->withCount('runs')
+            ->orderByDesc('created_at')
+            ->paginate(150);
 
-        return view('admin.agents.placeholder', [
-            'agent' => $agent,
-            'title' => 'Schedules',
-            'message' => 'Agent scheduling ships in Phase 3. Routes are reserved so navigation stays stable.',
+        return view('admin.agents.schedules', compact('agent', 'schedules'));
+    }
+
+    public function storeSchedule(Request $request, Agent $agent): RedirectResponse
+    {
+        $this->authorize('update', $agent);
+        if ($agent->tenant_id === null) {
+            return back()->with('error', 'Schedules require an agent bound to an SBU.');
+        }
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:160'],
+            'cron_expression' => ['required', 'string', 'max:120'],
+            'timezone' => ['nullable', 'string', 'max:64'],
+            'objective' => ['nullable', 'string', 'max:2000'],
+            'is_active' => ['nullable', 'boolean'],
         ]);
+
+        $schedule = new AgentSchedule;
+        $schedule->organization_id = $agent->organization_id;
+        $schedule->tenant_id = $agent->tenant_id;
+        $schedule->agent_id = $agent->id;
+        $schedule->name = $data['name'];
+        $schedule->slug = Str::slug($data['name']).'-'.Str::lower(Str::random(4));
+        $schedule->schedule_type = 'cron';
+        $schedule->cron_expression = $data['cron_expression'];
+        $schedule->timezone = $data['timezone'] ?: 'Asia/Manila';
+        $schedule->task_template = ['objective' => $data['objective'] ?? $data['name']];
+        $schedule->overlap_policy = 'skip';
+        // New schedules stay inactive until explicitly enabled.
+        $schedule->is_active = false;
+        $schedule->created_by = $request->user('admin')->id;
+        $schedule->next_run_at = $this->scheduleRunner->nextOccurrence($schedule, CarbonImmutable::now('UTC'));
+        $schedule->save();
+
+        return back()->with('success', 'Schedule created (inactive). Activate it when ready.');
+    }
+
+    public function toggleSchedule(Request $request, Agent $agent, AgentSchedule $schedule): RedirectResponse
+    {
+        $this->authorize('update', $agent);
+        abort_unless($schedule->agent_id === $agent->id, 404);
+        if (getSetting('agent-schedules-enabled', '0') !== '1' && ! $schedule->is_active) {
+            return back()->with('error', 'Enable agent-schedules-enabled in Settings before activating schedules.');
+        }
+        $schedule->is_active = ! $schedule->is_active;
+        if ($schedule->is_active && $schedule->next_run_at === null) {
+            $schedule->next_run_at = $this->scheduleRunner->nextOccurrence($schedule, CarbonImmutable::now('UTC'));
+        }
+        $schedule->save();
+
+        return back()->with('success', $schedule->is_active ? 'Schedule activated.' : 'Schedule deactivated.');
     }
 
     public function tasks(Request $request, Agent $agent): View
@@ -258,11 +315,32 @@ class AgentController extends Controller
     {
         $this->authorize('view', $agent);
 
-        return view('admin.agents.placeholder', [
+        return view('admin.agents.playground', [
             'agent' => $agent,
-            'title' => 'Playground',
-            'message' => 'MOCK / DRY_RUN / SANDBOX / LIVE playground ships in Phase 3. Live mode will remain gated.',
+            'result' => null,
         ]);
+    }
+
+    public function runTest(Request $request, Agent $agent): View|RedirectResponse
+    {
+        $this->authorize('view', $agent);
+        $data = $request->validate([
+            'instruction' => ['required', 'string', 'max:4000'],
+            'mode' => ['required', 'in:MOCK,DRY_RUN,SANDBOX,LIVE'],
+        ]);
+
+        try {
+            $result = $this->playground->run(
+                $request->user('admin'),
+                $agent,
+                $data['instruction'],
+                $data['mode'],
+            );
+        } catch (\Throwable $exception) {
+            return back()->withInput()->with('error', $exception->getMessage());
+        }
+
+        return view('admin.agents.playground', compact('agent', 'result'));
     }
 
     public function activate(Request $request, Agent $agent): RedirectResponse

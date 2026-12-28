@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Connectors\InnerCove;
 
 use App\Services\Connectors\InnerCoveCalendar;
-use App\Services\Connectors\SimulatedRetreat;
+use App\Services\Connectors\Mcp\McpHandlerExecutor;
 use WittyGekko\SbuConnector\Contracts\OperationContext;
 use WittyGekko\SbuConnector\Contracts\OperationResult;
 use WittyGekko\SbuConnector\Contracts\SbuOperationHandler;
@@ -13,7 +13,7 @@ use WittyGekko\SbuConnector\Exceptions\BusinessRuleException;
 
 final class CheckAvailabilityHandler implements SbuOperationHandler
 {
-    public function __construct(private readonly SimulatedRetreat $retreat) {}
+    public function __construct(private readonly McpHandlerExecutor $mcp) {}
 
     public function validate(array $parameters): array
     {
@@ -34,28 +34,6 @@ final class CheckAvailabilityHandler implements SbuOperationHandler
 
     public function execute(array $parameters, OperationContext $context): OperationResult
     {
-        $except = null;
-        if (! empty($parameters['exclude_reference'])) {
-            $except = $this->retreat->findByReference($context->tenantId, (string) $parameters['exclude_reference'])?->id;
-        }
-        $taken = $this->retreat->nightsTaken(
-            $context->tenantId,
-            (string) $parameters['arrival'],
-            (string) $parameters['departure'],
-            $except,
-        );
-        $quote = InnerCoveCalendar::quote(
-            (string) $parameters['arrival'],
-            (string) $parameters['departure'],
-            (int) $parameters['guests'],
-        );
-        $available = ! $taken && $quote['nights'] >= 1 && $quote['nights'] <= InnerCoveCalendar::MAX_NIGHTS;
-
-        return new OperationResult(true, 'completed', array_merge($quote, [
-            'available' => $available,
-            'accommodation' => 'The Inner Cove',
-            'occupancy_suitable' => (int) $parameters['guests'] <= InnerCoveCalendar::MAX_GUESTS,
-            'availability' => $available ? 'These dates are free.' : 'These dates are already reserved.',
-        ]), executedAt: now()->toIso8601String());
+        return $this->mcp->run('booking.check_availability', $parameters, $context, false);
     }
 }

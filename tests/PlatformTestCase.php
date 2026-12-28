@@ -9,6 +9,7 @@ use App\Models\TenantOperation;
 use App\Models\TenantUser;
 use App\Services\Connectors\OperationCatalog;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Support\FakeSbuMcp;
 
 abstract class PlatformTestCase extends TestCase
 {
@@ -18,14 +19,16 @@ abstract class PlatformTestCase extends TestCase
     {
         parent::setUp();
         clearSettingsCache();
+        FakeSbuMcp::reset();
+        FakeSbuMcp::fake();
         config([
-            'gekko.allow_live_connectors' => false,
+            'gekko.allow_live_connectors' => true,
         ]);
     }
 
     protected function makeAdmin(array $attributes = []): Admin
     {
-        $admin = new Admin();
+        $admin = new Admin;
         $admin->name = $attributes['name'] ?? 'Test Admin';
         $admin->username = $attributes['username'] ?? 'operator';
         $admin->email = $attributes['email'] ?? $admin->username.'@example.test';
@@ -39,9 +42,9 @@ abstract class PlatformTestCase extends TestCase
         return $admin;
     }
 
-    protected function makeTenant(string $slug, bool $withOperations = false): Tenant
+    protected function makeTenant(string $slug, bool $withOperations = false, bool $mcpReady = true): Tenant
     {
-        $tenant = new Tenant();
+        $tenant = new Tenant;
         $tenant->name = $slug;
         $tenant->slug = $slug;
         $tenant->timezone = 'Asia/Manila';
@@ -49,17 +52,19 @@ abstract class PlatformTestCase extends TestCase
         $tenant->status = 'active';
         $tenant->save();
 
-        $connector = new TenantConnector();
+        $connector = new TenantConnector;
         $connector->tenant_id = $tenant->id;
-        $connector->base_url = 'simulation://'.$slug;
-        $connector->mode = 'simulation';
-        $connector->status = 'simulation';
-        $connector->key_id = 'sim-'.$slug;
+        $connector->base_url = 'https://mcp.example.test/'.$slug.'/mcp/admin';
+        $connector->mode = 'mcp';
+        $connector->authentication_type = 'bearer';
+        $connector->connector_version = 'mcp-1.0';
+        $connector->status = $mcpReady ? 'ready' : 'not_configured';
+        $connector->encrypted_credentials = $mcpReady ? ['token' => 'test-mcp-token'] : [];
         $connector->save();
 
         if ($withOperations) {
             foreach (OperationCatalog::definitions() as $definition) {
-                $operation = new TenantOperation();
+                $operation = new TenantOperation;
                 $operation->tenant_id = $tenant->id;
                 $operation->operation_name = $definition->name;
                 $operation->version = $definition->version;
@@ -75,7 +80,7 @@ abstract class PlatformTestCase extends TestCase
             }
         }
 
-        return $tenant;
+        return $tenant->fresh(['connector']);
     }
 
     protected function assign(Admin $admin, Tenant $tenant, string $role): void
@@ -84,7 +89,7 @@ abstract class PlatformTestCase extends TestCase
         $admin->admin_type = 1;
         $admin->save();
 
-        $membership = new TenantUser();
+        $membership = new TenantUser;
         $membership->tenant_id = $tenant->id;
         $membership->user_id = $admin->id;
         $membership->role = $role;

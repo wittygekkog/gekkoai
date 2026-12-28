@@ -18,7 +18,7 @@
         @forelse ($items as $tenant)
             <tr>
                 <td><a href="{{ route('admin.tenants.show', $tenant) }}">{{ $tenant->name }}</a><div class="muted">{{ $tenant->slug }}</div></td>
-                <td class="fit">{{ $tenant->connector->mode ?? 'missing' }}</td>
+                <td class="fit">{{ $tenant->connector->status ?? 'missing' }}</td>
                 <td class="fit">{{ $tenant->status }}</td>
                 <td class="fit"><a href="{{ route('admin.tenants.edit', $tenant) }}">Edit</a></td>
             </tr>

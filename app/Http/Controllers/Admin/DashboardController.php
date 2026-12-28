@@ -61,8 +61,8 @@ class DashboardController extends Controller
 
             return back();
         }
-        $tenant = Tenant::query()->findOrFail($data['tenant_id']);
-        abort_unless($this->access->allows($request->user('admin'), $tenant, 'tenants.view'), 403);
+        $tenant = Tenant::query()->with('connector')->findOrFail($data['tenant_id']);
+        $this->access->assertSelectable($request->user('admin'), $tenant);
         $request->session()->put('selected_tenant_id', $tenant->id);
 
         return back();

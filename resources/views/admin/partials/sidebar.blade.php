@@ -1,8 +1,6 @@
 {{-- Sidebar: logo, scope switch, then either platform links or the selected SBU's links. --}}
 @php
-    $navTenants = ($admin->isSuperAdmin() || $admin->access_scope === 'platform')
-        ? \App\Models\Tenant::query()->where('status', 'active')->orderBy('name')->get()
-        : $admin->tenants()->where('tenants.status', 'active')->wherePivot('status', 'active')->orderBy('name')->get();
+    $navTenants = app(\App\Services\AccessService::class)->selectableTenantsFor($admin);
     $rawScope = session('selected_tenant_id');
     $selectedTenant = (is_string($rawScope) && ! in_array($rawScope, ['all', 'general'], true))
         ? $navTenants->firstWhere('id', $rawScope)
@@ -65,10 +63,13 @@
                 <i class="bi bi-clock-history"></i> Logs
             </a>
             <a href="{{ route('admin.approvals.index') }}" class="{{ $linkActive('admin.approvals.*') }}" @if(request()->routeIs('admin.approvals.*')) aria-current="page" @endif>
-                <i class="bi bi-check2-square"></i> Pending Approvals
+                <i class="bi bi-check2-square"></i> Approvals
             </a>
             <a href="{{ route('admin.escalations.index') }}" class="{{ $linkActive('admin.escalations.*') }}" @if(request()->routeIs('admin.escalations.*')) aria-current="page" @endif>
                 <i class="bi bi-exclamation-triangle"></i> Flags
+            </a>
+            <a href="{{ route('admin.emergency.index') }}" class="{{ $linkActive('admin.emergency.*') }}" @if(request()->routeIs('admin.emergency.*')) aria-current="page" @endif>
+                <i class="bi bi-shield-exclamation"></i> Emergency
             </a>
             <form method="post" action="{{ route('admin.tenant.switch') }}">
                 @csrf
@@ -111,6 +112,9 @@
                 <i class="bi bi-graph-up"></i> Confidence Analytics
             </a>
             <div class="gk-nav-section">Platform</div>
+            <a href="{{ route('admin.emergency.index') }}" class="{{ $linkActive('admin.emergency.*') }}" @if(request()->routeIs('admin.emergency.*')) aria-current="page" @endif>
+                <i class="bi bi-shield-exclamation"></i> Emergency
+            </a>
             <a href="{{ route('admin.audit.index') }}" class="{{ $linkActive('admin.audit.*') }}" @if(request()->routeIs('admin.audit.*')) aria-current="page" @endif>
                 <i class="bi bi-shield-check"></i> Audit Logs
             </a>

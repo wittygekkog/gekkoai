@@ -4,29 +4,33 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Services\AuditLogger;
+use App\Services\GithubDeployer;
+use App\Services\GithubDeployRemote;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\View\View;
-use Symfony\Component\Process\Process;
+use RuntimeException;
 
 /**
- * GitHub webhook that redeploys the current branch.
+ * GitHub webhook that redeploys main to the live application directory.
  *
- * Cloned from the webpay modern SettingsController::deployGithub flow.
  * The superadmin page only reports how the webhook is wired; it does not deploy.
  *
  * Security notes:
  * - Signature verification is fail-closed: a missing or wrong X-Hub-Signature-256 is rejected.
  * - The webhook secret and deploy token are read from config (so `config:cache` works) and must be present.
  * - Only pushes to refs/heads/main are honored.
- * - Shell commands are executed via Symfony Process with explicit argument arrays
- *   (no shell interpolation, no command injection surface).
+ * - Git, Composer, and Artisan run through Symfony Process with explicit argument arrays.
  * - The deploy token is passed through an ephemeral fetch URL, never written to .git/config.
  */
 class DeployController extends Controller
 {
-    public function __construct(private readonly AuditLogger $audit) {}
+    public function __construct(
+        private readonly AuditLogger $audit,
+        private readonly GithubDeployer $deployer,
+        private readonly GithubDeployRemote $remote,
+    ) {}
 
     public function index(): View
     {
@@ -71,6 +75,8 @@ class DeployController extends Controller
         $branch = (string) ($data['ref'] ?? '');
         $pusher = (string) ($data['pusher']['name'] ?? 'unknown');
         $commit = substr((string) ($data['after'] ?? ''), 0, 7);
+        $timestamp = now()->format('Y-m-d H:i:s');
+        $logFile = storage_path('logs/deployments-'.date('Y-m-d').'.log');
 
         // Local audit relation. Values are already bounded; the raw payload and token are never stored.
         $this->audit->log(null, null, 'deploy.webhook', 'github', null, null, [
@@ -80,54 +86,60 @@ class DeployController extends Controller
             'delivery' => mb_substr((string) $request->header('X-GitHub-Delivery', ''), 0, 80),
         ]);
 
+        // GitHub sends a ping when the hook is created or tested. Do not change the tree.
+        if ($branch === '' && isset($data['zen'])) {
+            return response()->json([
+                'status' => 'ok',
+                'message' => 'Webhook received. A push to main updates the server.',
+            ]);
+        }
+
         if ($branch !== 'refs/heads/main') {
+            file_put_contents($logFile, "[$timestamp] Ignored push to '$branch' by $pusher | Commit: $commit\n", FILE_APPEND);
+
             return response()->json(['status' => 'ignored', 'message' => 'Not main branch']);
         }
 
-        $timestamp = now()->format('Y-m-d H:i:s');
-
         $token = (string) config('services.github.deploy_token', '');
-        if ($token === '') {
-            Log::error('GitHub deploy refused: deploy token is not configured.');
+        try {
+            $remote = $this->remote->url($token !== '' ? $token : null);
+        } catch (RuntimeException $exception) {
+            Log::error('GitHub deploy refused: '.$exception->getMessage());
 
-            return response()->json(['status' => 'error', 'message' => 'Deploy token not configured'], 503);
+            return response()->json(['status' => 'error', 'message' => $exception->getMessage()], 503);
         }
 
-        $repoOwner = (string) config('services.github.deploy_owner', 'mansouranos');
-        $repoName = (string) config('services.github.deploy_repo', 'gekkoai');
-        $repoUrl = sprintf('https://x-access-token:%s@github.com/%s/%s.git', $token, $repoOwner, $repoName);
-        $projectPath = base_path();
+        // GitHub closes the delivery after about 10 seconds. Keep running so Composer and migrations finish.
+        ignore_user_abort(true);
+        set_time_limit(0);
 
-        // Each command is a plain argv array, executed without a shell.
-        // The token is kept out of `git remote set-url` so it never lands in .git/config.
-        $commands = [
-            ['git', 'fetch', $repoUrl, 'main'],
-            ['git', 'reset', '--hard', 'FETCH_HEAD'],
-        ];
+        $result = $this->deployer->pullMain(base_path(), $remote);
+        $logged = $result['output'];
+        if ($token !== '') {
+            $logged = str_replace([$token, rawurlencode($token)], '[redacted]', $logged);
+        }
+        $logMessage = "[$timestamp] Deployment triggered by $pusher | Branch: $branch | Commit: $commit | OK: "
+            .($result['ok'] ? 'yes' : 'no')."\n".$logged."\n\n";
+        file_put_contents($logFile, $logMessage, FILE_APPEND);
 
-        foreach ($commands as $cmd) {
-            $process = new Process($cmd, $projectPath);
-            $process->setTimeout(120);
-            $process->run();
+        if (! $result['ok']) {
+            Log::error('GitHub deploy command failed.', [
+                'pusher' => mb_substr($pusher, 0, 100),
+                'commit' => $commit,
+            ]);
 
-            if (! $process->isSuccessful()) {
-                Log::error('GitHub deploy command failed.', [
-                    'command' => $cmd[0].' '.($cmd[1] ?? ''),
-                    'exit_code' => $process->getExitCode(),
-                ]);
-
-                return response()->json([
-                    'status' => 'error',
-                    'message' => 'Deployment command failed.',
-                    'timestamp' => $timestamp,
-                ], 500);
-            }
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Deployment failed.',
+                'output' => mb_substr($logged, 0, 4000),
+                'timestamp' => $timestamp,
+            ], 500);
         }
 
         Log::info('GitHub deploy succeeded.', [
             'pusher' => mb_substr($pusher, 0, 100),
             'branch' => $branch,
-            'commit' => $commit,
+            'commit' => substr($result['head'], 0, 7) ?: $commit,
             'ip' => $request->ip(),
         ]);
 
@@ -135,7 +147,7 @@ class DeployController extends Controller
             'status' => 'success',
             'message' => 'Deployment completed',
             'timestamp' => $timestamp,
-            'commit' => $commit,
+            'commit' => substr($result['head'], 0, 7) ?: $commit,
         ]);
     }
 }

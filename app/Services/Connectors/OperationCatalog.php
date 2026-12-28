@@ -67,7 +67,7 @@ final class OperationCatalog
             new OperationDefinition(
                 name: 'booking.update',
                 version: '1.0',
-                description: 'Change a booking and recheck the retreat calendar when the dates move. Simulation only until Inner Cove exposes an update API.',
+                description: 'Change a booking and recheck the retreat calendar when the dates move. Inner Cove MCP does not currently expose an update tool.',
                 handler: UpdateBookingHandler::class,
                 risk: 'medium',
                 inputSchema: ['type' => 'object'],

@@ -19,7 +19,10 @@ use App\Services\Operations\ExecutionPolicy;
  */
 final class ExecutionPolicyService
 {
-    public function __construct(private readonly ExecutionPolicy $policy) {}
+    public function __construct(
+        private readonly ExecutionPolicy $policy,
+        private readonly EmergencyControlService $emergency,
+    ) {}
 
     /**
      * @param  array<string, mixed>  $meta
@@ -34,6 +37,36 @@ final class ExecutionPolicyService
         array $confidence,
         ?Agent $agent = null,
     ): array {
+        $risk = strtolower((string) ($meta['risk'] ?? 'medium'));
+        $isWrite = ! (bool) ($meta['read_only'] ?? false);
+        $isFinancial = in_array($risk, ['high', 'critical'], true)
+            || str_contains((string) ($analysis->intent ?? ''), 'finance.')
+            || str_contains((string) ($analysis->intent ?? ''), 'payment');
+        $isComms = str_starts_with((string) ($analysis->intent ?? ''), 'communication.');
+
+        $emergency = $this->emergency->evaluate(
+            $tenant->organization,
+            $tenant,
+            $agent,
+            $isWrite,
+            $isFinancial,
+            $isComms,
+        );
+        if ($emergency['blocked']) {
+            return [
+                'decision' => 'DENY',
+                'authorized' => false,
+                'risk' => $risk,
+                'read_only' => (bool) ($meta['read_only'] ?? false),
+                'requires_approval' => true,
+                'auto_execute_read' => false,
+                'auto_execute_write' => false,
+                'threshold' => (float) ($confidence['understanding_confidence'] ?? 0),
+                'kill_switch' => getSetting('ai-auto-execution-enabled', '0') === '1',
+                'deny_reason' => implode(' ', $emergency['reasons']),
+            ];
+        }
+
         if ($agent instanceof Agent && ! $agent->canAcceptNewExecutions()) {
             return [
                 'decision' => 'DENY',
@@ -65,6 +98,12 @@ final class ExecutionPolicyService
         }
 
         $base = $this->policy->decide($admin, $tenant, $analysis, $meta, $confidence);
+
+        // High AI confidence must never auto-execute high/critical risk.
+        if (in_array($risk, ['high', 'critical'], true)) {
+            $base['auto_execute_write'] = false;
+            $base['requires_approval'] = true;
+        }
 
         // Autonomy Observer: never mutate or send externally via auto-exec.
         if ($agent instanceof Agent && (int) $agent->autonomy_level <= Agent::AUTONOMY_OBSERVER) {

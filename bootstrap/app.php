@@ -34,6 +34,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->redirectGuestsTo('/admin/login');
         $middleware->validateCsrfTokens(except: [
             'github/deploy',
+            'api/v1/webhooks/*',
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

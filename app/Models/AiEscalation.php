@@ -14,11 +14,24 @@ class AiEscalation extends Model
 
     protected function casts(): array
     {
-        return ['context' => 'array'];
+        return [
+            'context' => 'array',
+            'sla_due_at' => 'datetime',
+        ];
     }
 
     public function tenant(): BelongsTo
     {
         return $this->belongsTo(Tenant::class);
+    }
+
+    public function assignee(): BelongsTo
+    {
+        return $this->belongsTo(Admin::class, 'assigned_to');
+    }
+
+    public function backupAssignee(): BelongsTo
+    {
+        return $this->belongsTo(Admin::class, 'backup_assignee_id');
     }
 }

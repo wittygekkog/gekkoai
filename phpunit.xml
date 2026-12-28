@@ -40,7 +40,7 @@
         <env name="SBU_SIMULATION_SECRET" value="test-connector-secret"/>
         <env name="GITHUB_WEBHOOK_SECRET" value=""/>
         <env name="GITHUB_DEPLOY_TOKEN" value=""/>
-        <env name="GITHUB_DEPLOY_OWNER" value="mansouranos"/>
+        <env name="GITHUB_DEPLOY_OWNER" value="wittygekkog"/>
         <env name="GITHUB_DEPLOY_REPO" value="gekkoai"/>
     </php>
 </phpunit>

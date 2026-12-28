@@ -20,6 +20,9 @@ class SettingSeeder extends Seeder
             ['setting_slug' => 'ai-max-clarification-rounds', 'setting_name' => 'Clarification rounds', 'setting_value' => '3', 'setting_group' => 'ai', 'input_type' => 'number', 'help_text' => 'Unanswered clarification stops after this many rounds and escalates.', 'sort_order' => 70],
             ['setting_slug' => 'agents-enabled', 'setting_name' => 'Agent management module', 'setting_value' => '0', 'setting_group' => 'ai', 'input_type' => 'boolean', 'help_text' => 'Feature flag for /admin/agents and /admin/agent-templates. Leave off until Phase 1 is reviewed.', 'sort_order' => 80],
             ['setting_slug' => 'agents-llm-enabled', 'setting_name' => 'LLM analyzer via Python service', 'setting_value' => '0', 'setting_group' => 'ai', 'input_type' => 'boolean', 'help_text' => 'When on, Laravel may call the Python AI microservice. Deterministic analyzer remains the fallback.', 'sort_order' => 90],
+            ['setting_slug' => 'agent-schedules-enabled', 'setting_name' => 'Agent schedules runner', 'setting_value' => '0', 'setting_group' => 'ai', 'input_type' => 'boolean', 'help_text' => 'When off, agents:run-schedules does nothing and schedules cannot be activated.', 'sort_order' => 100],
+            ['setting_slug' => 'business-events-enabled', 'setting_name' => 'Business event webhooks', 'setting_value' => '0', 'setting_group' => 'ai', 'input_type' => 'boolean', 'help_text' => 'Gate for POST /api/v1/webhooks/business-events/{connector}. Leave off until secrets are configured.', 'sort_order' => 110],
+            ['setting_slug' => 'agent-playground-live-enabled', 'setting_name' => 'Agent playground LIVE mode', 'setting_value' => '0', 'setting_group' => 'ai', 'input_type' => 'boolean', 'help_text' => 'Also requires GEKKO_ALLOW_LIVE_CONNECTORS. Playground never auto-executes writes.', 'sort_order' => 120],
         ];
 
         foreach ($settings as $setting) {
