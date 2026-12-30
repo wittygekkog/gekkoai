@@ -69,7 +69,7 @@ The seeder loads the bootstrap administrators, settings, the six business units,
 
 ## MCP channel
 
-Each SBU is selected only after its HTTPS MCP URL and bearer token are saved and a health check succeeds. The health check requires that SBU's own tools. Inner Cove needs the booking tools, Ticketbooth needs the order tools, and Masterchefs needs `whoami` and `list_merchants`. An SBU with no mapped operations is ready when its MCP lists at least one tool. See `docs/MCP_CHANNEL.md`.
+Each SBU is selected only after its HTTPS MCP URL and bearer token are saved and a health check succeeds. The health check requires that SBU's own tools, then auto-adds operations from `tools/list`. Inner Cove needs the booking tools, Ticketbooth needs the order tools, and Masterchefs needs `whoami` and `list_merchants`. An SBU with no catalog aliases is ready when its MCP lists at least one tool. Rediscover with `php artisan mcp:discover`. See `docs/MCP_CHANNEL.md`.
 
 ## GitHub autodeploy
 

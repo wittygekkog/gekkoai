@@ -21,6 +21,7 @@ class TenantOperation extends Model
             'enabled' => 'boolean',
             'approval_required' => 'boolean',
             'read_only' => 'boolean',
+            'mcp_tool' => 'string',
         ];
     }
 

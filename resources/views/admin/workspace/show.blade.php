@@ -109,7 +109,7 @@
             @empty
                 <div class="thread-empty" id="workspaceEmpty">
                     <i class="bi bi-stars" aria-hidden="true"></i>
-                    <p>Ask GekkoAi to check availability or prepare a booking. Writes wait for approval.</p>
+                    <p>Ask GekkoAi to use this SBU's MCP operations. Writes wait for approval.</p>
                 </div>
             @endforelse
         </div>

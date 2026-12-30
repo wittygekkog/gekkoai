@@ -170,6 +170,20 @@ class AgentController extends Controller
             'risk' => $d->risk,
             'description' => $d->description,
         ]);
+        if (is_string($agent->tenant_id) && $agent->tenant_id !== '') {
+            $discovered = \App\Models\TenantOperation::query()
+                ->where('tenant_id', $agent->tenant_id)
+                ->where('enabled', true)
+                ->where('source', 'mcp')
+                ->orderBy('operation_name')
+                ->get()
+                ->map(fn ($operation) => [
+                    'name' => $operation->operation_name,
+                    'risk' => $operation->risk_level,
+                    'description' => $operation->description,
+                ]);
+            $catalog = $catalog->concat($discovered)->unique('name')->values();
+        }
 
         return view('admin.agents.tools', compact('agent', 'assigned', 'catalog'));
     }

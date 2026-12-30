@@ -26,6 +26,7 @@ use App\Services\Ai\ConfidenceEvaluator;
 use App\Services\Ai\InstructionAnalyzer;
 use App\Services\AuditLogger;
 use App\Services\Connectors\ConnectorGateway;
+use App\Services\Connectors\Mcp\McpOperationDiscovery;
 use App\Services\KnowledgeService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -56,6 +57,7 @@ final class InstructionPipeline
         private readonly AgentOrchestrator $orchestrator,
         private readonly ApprovalWorkflowService $approvals,
         private readonly EmergencyControlService $emergency,
+        private readonly McpOperationDiscovery $discovery,
     ) {}
 
     /**
@@ -66,6 +68,11 @@ final class InstructionPipeline
         $conversation->loadMissing('tenant.connector');
         $this->access->assert($admin, $conversation->tenant, 'ai.chat.use');
         $this->access->assertSelectable($admin, $conversation->tenant);
+        try {
+            $this->discovery->ensure($conversation->tenant);
+        } catch (\Throwable) {
+            // Chat still fails closed later if no enabled operation matches.
+        }
         $instruction = trim($instruction);
         if ($instruction === '' && $structured === []) {
             abort(422, 'Enter an instruction.');
@@ -136,7 +143,7 @@ final class InstructionPipeline
             }
 
             $this->remember($draft, $analysis, $instruction, $created);
-            $score = $this->confidence->evaluate($analysis);
+            $score = $this->confidence->evaluate($analysis, $this->confidenceContext($analysis, $operations));
             $draft->confidence_score = $score['understanding_confidence'];
             $draft->confidence_metadata = $score;
             $draft->calibration_version = $score['calibration_version'];
@@ -450,6 +457,9 @@ final class InstructionPipeline
 
     private function verify(AiOperationRequest $request, OperationResult $result): bool
     {
+        if (! str_starts_with((string) $request->intent, 'booking.')) {
+            return $result->success;
+        }
         $reference = $result->data['reference'] ?? null;
         if (! is_string($reference) || $reference === '') {
             return $result->success;
@@ -576,9 +586,7 @@ final class InstructionPipeline
         $this->states->transition($request->fresh(), 'completed', 'The read finished.', $admin);
         $request->execution_mode = 'automatic';
         $request->save();
-        $summary = $analysis->intent === 'booking.check_availability'
-            ? (($result['available'] ?? false) ? 'The retreat is available. '.$result['availability'].' Quote '.$result['calculated'].'.' : 'The retreat is not available. '.$result['availability'])
-            : 'Booking '.$result['short_reference'].' is '.$result['status'].'.';
+        $summary = $this->readSummary($analysis->intent, $result);
         $this->say($conversation, 'assistant', 'execution_result', $summary, ['kind' => 'read', 'result' => $result, 'operation_request_id' => $request->id]);
     }
 
@@ -780,20 +788,46 @@ final class InstructionPipeline
         $map = [];
         $rows = TenantOperation::query()->where('tenant_id', $tenant->id)->where('enabled', true)->get();
         foreach ($rows as $row) {
-            if (! $this->registry->has($row->operation_name)) {
+            $inRegistry = $this->registry->has($row->operation_name);
+            $discovered = is_string($row->mcp_tool) && $row->mcp_tool !== '';
+            if (! $inRegistry && ! $discovered) {
                 continue;
             }
-            $definition = $this->registry->get($row->operation_name);
-            $risk = $this->higherRisk($definition->risk, (string) $row->risk_level);
+            $definition = $inRegistry ? $this->registry->get($row->operation_name) : null;
+            $risk = $this->higherRisk($definition->risk ?? (string) $row->risk_level, (string) $row->risk_level);
+            $readOnly = $definition->readOnly ?? (bool) $row->read_only;
             $map[$row->operation_name] = [
-                'required' => $definition->requiredFields,
+                'required' => $definition->requiredFields ?? ($row->required_fields ?? []),
                 'risk' => $risk,
-                'read_only' => $definition->readOnly,
-                'approval_required' => $definition->approvalRequired || (bool) $row->approval_required || in_array($risk, ['high', 'critical'], true),
+                'read_only' => $readOnly,
+                'approval_required' => ($definition->approvalRequired ?? false) || (bool) $row->approval_required || in_array($risk, ['high', 'critical'], true),
+                'description' => (string) ($row->description ?: ($definition->description ?? '')),
+                'input_schema' => $row->input_schema ?? ($definition->inputSchema ?? ['type' => 'object']),
+                'mcp_tool' => $row->mcp_tool,
             ];
         }
 
         return $map;
+    }
+
+    /**
+     * Deterministic discovered reads can auto-run. Booking aliases keep the existing confidence path.
+     *
+     * @param  array<string, mixed>  $operations
+     * @return array<string, mixed>
+     */
+    private function confidenceContext(AnalysisResult $analysis, array $operations): array
+    {
+        $readOnly = (bool) ($operations[$analysis->intent]['read_only'] ?? false);
+        if ($analysis->supported && $readOnly && ! str_starts_with($analysis->intent, 'booking.')) {
+            return [
+                'knowledge_quality' => 0.95,
+                'entity_match' => 0.95,
+                'data_freshness' => 0.95,
+            ];
+        }
+
+        return [];
     }
 
     /**
@@ -832,20 +866,63 @@ final class InstructionPipeline
     /**
      * @param  array<string, mixed>  $result
      */
+    private function readSummary(string $intent, array $result): string
+    {
+        if ($intent === 'booking.check_availability') {
+            return ($result['available'] ?? false)
+                ? 'The retreat is available. '.$result['availability'].' Quote '.$result['calculated'].'.'
+                : 'The retreat is not available. '.$result['availability'];
+        }
+        if ($intent === 'booking.get') {
+            return 'Booking '.($result['short_reference'] ?? $result['reference'] ?? '').' is '.($result['status'] ?? 'loaded').'.';
+        }
+        $items = $result['items'] ?? $result['data']['items'] ?? $result['products'] ?? $result['campaigns'] ?? $result['orders'] ?? null;
+        if (is_array($items)) {
+            $labels = [];
+            foreach (array_slice($items, 0, 8) as $item) {
+                if (! is_array($item)) {
+                    continue;
+                }
+                $label = (string) ($item['title'] ?? $item['name'] ?? $item['label'] ?? $item['reference'] ?? $item['id'] ?? '');
+                if ($label !== '') {
+                    $labels[] = $label;
+                }
+            }
+            $summary = 'Found '.count($items).' record'.(count($items) === 1 ? '' : 's');
+            if ($labels !== []) {
+                $summary .= ': '.implode(', ', $labels);
+            }
+
+            return $summary.'.';
+        }
+        if (is_string($result['message'] ?? null) && $result['message'] !== '') {
+            return $result['message'];
+        }
+
+        return 'The '.$intent.' lookup finished.';
+    }
+
+    /**
+     * @param  array<string, mixed>  $result
+     */
     private function describeRead(AiConversation $conversation, string $intent, array $result): void
     {
-        $summary = $intent === 'booking.check_availability'
-            ? (($result['available'] ?? false) ? 'The retreat is available. '.$result['availability'].' Quote '.$result['calculated'].'.' : 'The retreat is not available. '.$result['availability'])
-            : 'Booking '.($result['short_reference'] ?? $result['reference'] ?? '').' is '.($result['status'] ?? 'loaded').'.';
+        $summary = $this->readSummary($intent, $result);
         $this->say($conversation, 'assistant', 'execution_result', $summary, ['kind' => 'read', 'result' => $result]);
     }
 
     private function describeResult(AiConversation $conversation, OperationResult $result, bool $reconciled): void
     {
         $short = (string) ($result->data['short_reference'] ?? '');
-        $text = $reconciled
-            ? 'The earlier request had already been saved. Reference '.$short.'. I did not create a second booking.'
-            : 'The business unit confirmed the booking. Reference '.$short.'. Status: '.($result->data['status'] ?? 'pending').'. Total '.($result->data['total'] ?? '').'.';
+        if ($short === '' && ! isset($result->data['booking_id'])) {
+            $text = $reconciled
+                ? 'The earlier request had already been saved. I did not run it again.'
+                : 'The business unit confirmed the operation.';
+        } else {
+            $text = $reconciled
+                ? 'The earlier request had already been saved. Reference '.$short.'. I did not create a second booking.'
+                : 'The business unit confirmed the booking. Reference '.$short.'. Status: '.($result->data['status'] ?? 'pending').'. Total '.($result->data['total'] ?? '').'.';
+        }
         $this->say($conversation, 'assistant', 'execution_result', trim($text), [
             'kind' => 'executed',
             'result' => $result->data,

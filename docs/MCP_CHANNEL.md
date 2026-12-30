@@ -17,16 +17,38 @@ SBUs without a valid MCP channel stay visible in General Administration so a con
 
 1. The instruction pipeline authorizes and, when required, waits for approval.
 2. `ConnectorGateway` refuses any connector that is not a valid MCP channel.
-3. `McpOperationAdapter` maps a registered operation to one allowlisted MCP tool.
+3. `McpOperationAdapter` maps a registered operation to one MCP tool.
 4. The signed `/api/ai/v1/operations/execute` path uses the same MCP adapter. Local simulation is not used.
 5. Writes also require `GEKKO_ALLOW_LIVE_CONNECTORS=true`.
 6. GekkoAI sets MCP `confirm=true` only after its own approval. The SBU confirm flag is not a substitute for Approval Center.
 
 The model cannot supply the MCP URL, token, or tool name.
 
-## Allowlisted tools
+## Autodiscovery
 
-Health checks use only that SBU's own required tools. An SBU with no mapped operations is ready when its MCP answers `initialize` and `tools/list` with at least one tool. It does not inherit Inner Cove booking tools.
+A successful health check calls `tools/list` and auto-adds one tenant operation per usable tool.
+
+- Operation name = MCP tool name
+- Read/write and risk come from MCP annotations, then name heuristics
+- Unknown tools fail closed as writes that need approval
+- Tools that require passwords, tokens, or other secrets are stored disabled for chat
+- Tools that disappear on a later check are turned off, not deleted
+- Inner Cove keeps the catalog aliases `booking.*` for the existing booking phrases
+
+Chat matches an instruction to one enabled operation using the tool name, description, and a small synonym list (`ads` → activities, `events` → products). If no operation matches, the request is escalated.
+
+Existing ready channels can be rediscovered with:
+
+```bash
+php artisan mcp:discover
+php artisan mcp:discover --tenant=campaigniq
+```
+
+Workspace chat also discovers operations the first time a ready SBU has none yet.
+
+## Catalog aliases
+
+Health checks still require that SBU's own required tools. An SBU with no catalog aliases is ready when its MCP answers `initialize` and `tools/list` with at least one tool. It does not inherit Inner Cove booking tools.
 
 | SBU | Operation | MCP tool |
 |---|---|---|
@@ -36,8 +58,7 @@ Health checks use only that SBU's own required tools. An SBU with no mapped oper
 | The Inner Cove | `booking.cancel` | `cancel-booking` |
 | Ticketbooth | `order.search` | `search_orders` |
 | Ticketbooth | `order.get` | `get_order` |
-| Masterchefs | health only | `whoami`, `list_merchants` |
-| Any other SBU | none yet | channel tools only |
+| Any SBU | discovered tool name | same MCP tool |
 
 Inner Cove `booking.update` stays registered and fails closed until that MCP exposes an update tool.
 
@@ -45,7 +66,7 @@ Inner Cove `booking.update` stays registered and fails closed until that MCP exp
 
 1. Open **SBU Connectors**.
 2. Save the HTTPS MCP URL and a dedicated administrator bearer token.
-3. Run **Check**. A successful `initialize` + `tools/list` marks the channel `ready`.
+3. Run **Check**. A successful `initialize` + `tools/list` marks the channel `ready` and auto-adds operations.
 4. Select the SBU.
 
 Tokens are never shown again after save, and they are never returned to Android.

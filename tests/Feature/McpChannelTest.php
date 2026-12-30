@@ -145,6 +145,9 @@ class McpChannelTest extends PlatformTestCase
 
         $this->assertSame('ready', $connector->fresh()->status);
         $this->assertNull(app(\App\Services\Connectors\Mcp\McpToolMap::class)->toolFor('pearl-vista', 'booking.create'));
+        $this->assertTrue(
+            \App\Models\TenantOperation::query()->where('tenant_id', $tenant->id)->where('operation_name', 'whoami')->where('enabled', true)->exists()
+        );
     }
 
     public function test_http_mcp_urls_are_rejected(): void

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Connectors\Mcp;
 
 use App\Models\TenantConnector;
+use App\Models\TenantOperation;
 use WittyGekko\SbuConnector\Contracts\OperationContext;
 use WittyGekko\SbuConnector\Contracts\OperationResult;
 use WittyGekko\SbuConnector\Exceptions\BusinessRuleException;
@@ -34,18 +35,21 @@ final class McpOperationAdapter
             throw new BusinessRuleException('operation', 'This SBU MCP does not expose a booking update tool.');
         }
 
-        $tool = $this->map->toolFor($slug, $operation);
-        if ($tool === null) {
+        $discovered = $this->discoveredOperation($connector, $operation);
+        $tool = $this->map->toolFor($slug, $operation) ?? $discovered?->mcp_tool;
+        if (! is_string($tool) || $tool === '') {
             throw new BusinessRuleException('operation', 'That operation is not mapped to an MCP tool for this SBU.');
         }
 
         // The allowlist decides whether the tool is a write. A read stays a read even if a caller passes write=true.
-        $write = $write && (bool) ($this->map->operationsFor($slug)[$operation]['write'] ?? false);
+        $mappedWrite = $this->map->operationsFor($slug)[$operation]['write'] ?? null;
+        $operationIsWrite = $mappedWrite ?? ! (bool) ($discovered?->read_only ?? true);
+        $write = $write && $operationIsWrite;
         if ($write && ! config('gekko.allow_live_connectors')) {
             throw new BusinessRuleException('connector', 'MCP writes are turned off.');
         }
 
-        $arguments = $this->arguments($connector, $slug, $operation, $parameters, $context, $write);
+        $arguments = $this->arguments($connector, $slug, $operation, $parameters, $context, $write, $discovered);
         $payload = $this->client->callTool($connector, $tool, $arguments, $context->operationId);
 
         return $this->result($operation, $payload);
@@ -80,13 +84,66 @@ final class McpOperationAdapter
      * @param  array<string, mixed>  $parameters
      * @return array<string, mixed>
      */
-    private function arguments(TenantConnector $connector, string $slug, string $operation, array $parameters, OperationContext $context, bool $write): array
+    private function arguments(TenantConnector $connector, string $slug, string $operation, array $parameters, OperationContext $context, bool $write, ?TenantOperation $discovered): array
     {
-        return match ($this->map->profile($slug)) {
-            McpToolMap::PROFILE_ORDERS => $this->ticketboothArguments($operation, $parameters),
-            McpToolMap::PROFILE_BOOKING => $this->innerCoveArguments($connector, $operation, $parameters, $context, $write),
-            default => throw new BusinessRuleException('operation', 'That operation is not mapped to an MCP tool for this SBU.'),
-        };
+        if ($this->map->toolFor($slug, $operation) !== null) {
+            return match ($this->map->profile($slug)) {
+                McpToolMap::PROFILE_ORDERS => $this->ticketboothArguments($operation, $parameters),
+                McpToolMap::PROFILE_BOOKING => $this->innerCoveArguments($connector, $operation, $parameters, $context, $write),
+                default => throw new BusinessRuleException('operation', 'That operation is not mapped to an MCP tool for this SBU.'),
+            };
+        }
+
+        return $this->discoveredArguments($discovered, $parameters, $write);
+    }
+
+    private function discoveredOperation(TenantConnector $connector, string $operation): ?TenantOperation
+    {
+        return TenantOperation::query()
+            ->where('tenant_id', $connector->tenant_id)
+            ->where('operation_name', $operation)
+            ->where('enabled', true)
+            ->whereNotNull('mcp_tool')
+            ->first();
+    }
+
+    /**
+     * Pass only schema properties. confirm is set by GekkoAI after approval, never by chat.
+     *
+     * @param  array<string, mixed>  $parameters
+     * @return array<string, mixed>
+     */
+    private function discoveredArguments(?TenantOperation $operation, array $parameters, bool $write): array
+    {
+        if (! $operation instanceof TenantOperation) {
+            throw new BusinessRuleException('operation', 'That operation is not mapped to an MCP tool for this SBU.');
+        }
+
+        $schema = is_array($operation->input_schema) ? $operation->input_schema : [];
+        $properties = is_array($schema['properties'] ?? null) ? $schema['properties'] : [];
+        $arguments = [];
+        foreach (array_keys($properties) as $field) {
+            if ($field === 'confirm') {
+                continue;
+            }
+            if (array_key_exists($field, $parameters) && $parameters[$field] !== null && $parameters[$field] !== '') {
+                $arguments[$field] = $parameters[$field];
+            }
+        }
+        if (isset($properties['q']) && ! isset($arguments['q']) && isset($parameters['reference'])) {
+            $arguments['q'] = $parameters['reference'];
+        }
+        if (isset($properties['search']) && ! isset($arguments['search']) && isset($parameters['q'])) {
+            $arguments['search'] = $parameters['q'];
+        }
+        if (isset($properties['id']) && ! isset($arguments['id']) && isset($parameters['reference']) && is_numeric($parameters['reference'])) {
+            $arguments['id'] = (int) $parameters['reference'];
+        }
+        if (array_key_exists('confirm', $properties)) {
+            $arguments['confirm'] = $write;
+        }
+
+        return $arguments;
     }
 
     /**
@@ -211,6 +268,9 @@ final class McpOperationAdapter
         $data = is_array($payload['data'] ?? null) ? $payload['data'] : $payload;
         if (isset($data['booking']) && is_array($data['booking'])) {
             $data = array_merge($data['booking'], ['duplicate' => (bool) ($data['duplicate'] ?? false)]);
+        }
+        if (is_string($payload['message'] ?? null) && $payload['message'] !== '' && ! isset($data['message'])) {
+            $data['message'] = $payload['message'];
         }
 
         $data = $this->normalize($operation, $data);

@@ -11,6 +11,7 @@ use App\Models\TenantConnector;
 use App\Services\AccessService;
 use App\Services\Connectors\Mcp\McpChannel;
 use App\Services\Connectors\Mcp\McpOperationAdapter;
+use App\Services\Connectors\Mcp\McpOperationDiscovery;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
@@ -23,6 +24,7 @@ class SystemController extends Controller
         private readonly AccessService $access,
         private readonly McpChannel $channel,
         private readonly McpOperationAdapter $adapter,
+        private readonly McpOperationDiscovery $discovery,
     ) {}
 
     public function connectors(Request $request): View
@@ -73,8 +75,9 @@ class SystemController extends Controller
 
         try {
             $tools = $this->adapter->probe($connector);
+            $operations = $this->discovery->sync($connector);
             $connector->status = McpChannel::STATUS_READY;
-            $connector->last_health_message = 'MCP channel is ready. '.count($tools).' tools listed.';
+            $connector->last_health_message = 'MCP channel is ready. '.count($tools).' tools listed. '.$operations.' operations enabled.';
         } catch (BusinessRuleException $exception) {
             $connector->status = $this->channel->isConfigured($connector)
                 ? McpChannel::STATUS_UNHEALTHY

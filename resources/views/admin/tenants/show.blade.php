@@ -22,19 +22,20 @@
     </section>
     <section class="gk-card">
         <h2 class="block-title">Registered operations</h2>
-        @forelse ($tenant->operations as $operation)
+        <p class="muted">Health checks auto-add operations from this SBU's MCP tools. Writes still wait for approval.</p>
+        @forelse ($tenant->operations->sortBy('operation_name') as $operation)
             <div class="field-row">
-                <span>{{ $operation->operation_name }}</span>
-                <span class="badge-soft {{ $operation->enabled ? 'badge-ok' : 'badge-bad' }}">{{ $operation->risk_level }}</span>
+                <span>{{ $operation->operation_name }}@if ($operation->mcp_tool && $operation->mcp_tool !== $operation->operation_name) <span class="muted">{{ $operation->mcp_tool }}</span>@endif</span>
+                <span class="badge-soft {{ $operation->enabled ? 'badge-ok' : 'badge-bad' }}">{{ $operation->enabled ? $operation->risk_level : 'off' }}</span>
             </div>
         @empty
-            <p class="mb-0">No operations are enabled for this SBU yet.</p>
+            <p class="mb-0">No operations are enabled for this SBU yet. Run a successful MCP health check to discover them.</p>
         @endforelse
     </section>
 </div>
 <section class="gk-card mt-3">
     <h2 class="block-title">Platform catalog</h2>
-    <p class="muted">These definitions live in code. A model cannot add or downgrade them.</p>
+    <p class="muted">Catalog aliases live in code. Discovered MCP operations are added from the channel. A model cannot register a tool.</p>
     <table class="table table-striped table-bordered align-middle gk-table mb-0">
         <thead><tr><th>Operation</th><th>Risk</th><th class="fit">Approval</th><th class="fit">Read only</th></tr></thead>
         <tbody>

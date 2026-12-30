@@ -25,12 +25,27 @@ final class McpHttpClient
      */
     public function listTools(TenantConnector $connector): array
     {
+        $names = [];
+        foreach ($this->listToolDefinitions($connector) as $tool) {
+            $names[] = $tool['name'];
+        }
+
+        return $names;
+    }
+
+    /**
+     * Full tools/list records, including schema and annotations used for discovery.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function listToolDefinitions(TenantConnector $connector): array
+    {
         $session = $this->open($connector);
         $result = $this->rpc($connector, $session, 'tools/list', new \stdClass);
         $tools = [];
         foreach ($result['tools'] ?? [] as $tool) {
             if (is_array($tool) && is_string($tool['name'] ?? null) && $tool['name'] !== '') {
-                $tools[] = $tool['name'];
+                $tools[] = $tool;
             }
         }
 

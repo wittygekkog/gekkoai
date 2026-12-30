@@ -74,6 +74,9 @@ final class InstructionAnalyzer
         if (! $supported) {
             $intent = 'unsupported';
         }
+        if ($supported && $intent !== 'draft.cancel') {
+            $parameters = $this->enrich($text, $intent, $parameters, $operations);
+        }
 
         if ($intent === 'booking.update' && $this->mutableFields($parameters) === []) {
             $ambiguities[] = 'What should change on this booking?';
@@ -185,6 +188,11 @@ final class InstructionAnalyzer
         if ($has('booking.create') && preg_match('/\b(book|reserve|reservation|create a booking|gumawa ng booking|mag-?book)\b/i', $text) === 1) {
             return 'booking.create';
         }
+
+        $discovered = $this->discoveredIntent($text, $operations);
+        if ($discovered !== null) {
+            return $discovered;
+        }
         if ($draftIntent === 'draft.cancel') {
             return 'draft.cancel';
         }
@@ -193,6 +201,185 @@ final class InstructionAnalyzer
         }
 
         return 'unsupported';
+    }
+
+    /**
+     * Match an instruction to one discovered MCP operation using the tool name and description.
+     *
+     * @param  array<string, mixed>  $operations
+     */
+    private function discoveredIntent(string $text, array $operations): ?string
+    {
+        $tokens = $this->tokens($text);
+        if ($tokens === []) {
+            return null;
+        }
+
+        $wantsWrite = preg_match('/\b(create|add|update|edit|save|delete|remove|pause|resume|publish|cancel|sync|clone)\b/i', $text) === 1;
+        $best = null;
+        $bestScore = 0;
+        $bestNameHits = -1;
+        $bestMissing = PHP_INT_MAX;
+        foreach ($operations as $name => $meta) {
+            if (! is_string($name) || str_starts_with($name, 'booking.') || ! is_array($meta)) {
+                continue;
+            }
+            $score = $this->scoreOperation($tokens, $name, $meta, $wantsWrite);
+            $nameHits = $this->nameHits($tokens, $name);
+            $missing = $this->unsatisfiedRequired($meta);
+            $better = $score > $bestScore
+                || ($score === $bestScore && $nameHits > $bestNameHits)
+                || ($score === $bestScore && $nameHits === $bestNameHits && $missing < $bestMissing);
+            if ($better) {
+                $bestScore = $score;
+                $bestNameHits = $nameHits;
+                $bestMissing = $missing;
+                $best = $name;
+            }
+        }
+
+        if ($best === null || $bestScore < 4) {
+            return null;
+        }
+
+        return $best;
+    }
+
+    /**
+     * @param  list<string>  $tokens
+     * @param  array<string, mixed>  $meta
+     */
+    private function scoreOperation(array $tokens, string $name, array $meta, bool $wantsWrite): int
+    {
+        $nameTokens = $this->tokens($name);
+        $descriptionTokens = $this->tokens((string) ($meta['description'] ?? ''));
+        $verbs = ['list', 'get', 'search', 'find', 'show', 'load', 'fetch'];
+        $score = 0;
+        $nounHits = 0;
+        foreach ($tokens as $token) {
+            $verb = in_array($token, $verbs, true);
+            if (in_array($token, $nameTokens, true)) {
+                $score += $verb ? 1 : 4;
+                if (! $verb) {
+                    $nounHits++;
+                }
+            } elseif (in_array($token, $descriptionTokens, true)) {
+                $score += $verb ? 0 : 1;
+                if (! $verb) {
+                    $nounHits++;
+                }
+            }
+        }
+        if ($nounHits === 0) {
+            return 0;
+        }
+        $readOnly = (bool) ($meta['read_only'] ?? false);
+        if ($wantsWrite && ! $readOnly) {
+            $score += 2;
+        }
+        if (! $wantsWrite && $readOnly) {
+            $score += 2;
+        }
+        if (! $wantsWrite && ! $readOnly) {
+            $score -= 3;
+        }
+        if (in_array('dashboard', $tokens, true) && in_array('dashboard', $nameTokens, true)) {
+            $score += 6;
+        }
+        $score -= $this->unsatisfiedRequired($meta);
+
+        return $score;
+    }
+
+    /**
+     * @param  list<string>  $tokens
+     */
+    private function nameHits(array $tokens, string $name): int
+    {
+        $verbs = ['list', 'get', 'search', 'find', 'show', 'load', 'fetch'];
+
+        return count(array_diff(array_intersect($tokens, $this->tokens($name)), $verbs));
+    }
+
+    /**
+     * @param  array<string, mixed>  $meta
+     */
+    private function unsatisfiedRequired(array $meta): int
+    {
+        $required = is_array($meta['required'] ?? null) ? $meta['required'] : [];
+
+        return count($required);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function tokens(string $text): array
+    {
+        $normalized = strtolower(str_replace(['_', '-', '.', '/'], ' ', $text));
+        $parts = preg_split('/[^a-z0-9]+/', $normalized) ?: [];
+        $stop = ['the', 'a', 'an', 'of', 'for', 'to', 'and', 'or', 'me', 'my', 'please', 'show', 'give', 'provide', 'what', 'are', 'is', 'from', 'these', 'this', 'that', 'with', 'mcp', 'tool', 'sbu'];
+        $synonyms = [
+            'ads' => 'advertisements',
+            'ad' => 'advertisement',
+            'advertisement' => 'activity',
+            'advertisements' => 'activity',
+            'events' => 'products',
+            'event' => 'product',
+            'tickets' => 'products',
+            'ticket' => 'product',
+            'campaigns' => 'campaign',
+            'merchants' => 'merchant',
+            'orders' => 'order',
+            'bookings' => 'booking',
+            'dashboards' => 'dashboard',
+        ];
+        $tokens = [];
+        foreach ($parts as $part) {
+            if ($part === '' || in_array($part, $stop, true) || strlen($part) < 3) {
+                continue;
+            }
+            $tokens[] = $synonyms[$part] ?? $part;
+        }
+
+        return array_values(array_unique($tokens));
+    }
+
+    /**
+     * @param  array<string, mixed>  $parameters
+     * @param  array<string, mixed>  $operations
+     * @return array<string, mixed>
+     */
+    private function enrich(string $text, string $intent, array $parameters, array $operations): array
+    {
+        $schema = is_array($operations[$intent]['input_schema'] ?? null) ? $operations[$intent]['input_schema'] : [];
+        $properties = is_array($schema['properties'] ?? null) ? $schema['properties'] : [];
+        if ($properties === []) {
+            return $parameters;
+        }
+
+        if ((isset($properties['status']) || isset($properties['q']) || isset($properties['search']))
+            && preg_match('/\b(active|paused|draft|pending|archived|published)\b/i', $text, $status) === 1) {
+            $parameters['status'] = strtolower($status[1]);
+        }
+        if (isset($properties['q']) && ! isset($parameters['q']) && isset($parameters['reference'])) {
+            $parameters['q'] = $parameters['reference'];
+        }
+        if (isset($properties['search']) && ! isset($parameters['search']) && isset($parameters['q'])) {
+            $parameters['search'] = $parameters['q'];
+        }
+        foreach (['campaign_id', 'activity_id', 'product_id', 'order_id', 'partner_id', 'customer_id', 'id'] as $field) {
+            if (! isset($properties[$field]) || isset($parameters[$field])) {
+                continue;
+            }
+            if (preg_match('/\b'.$field.'\s*[:=]?\s*([A-Za-z0-9-]{1,64})\b/i', $text, $match) === 1) {
+                $parameters[$field] = $match[1];
+            } elseif (isset($parameters['reference']) && in_array($field, ['id', 'campaign_id', 'product_id', 'order_id'], true)) {
+                $parameters[$field] = $parameters['reference'];
+            }
+        }
+
+        return $parameters;
     }
 
     /**

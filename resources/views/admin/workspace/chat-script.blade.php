@@ -254,7 +254,7 @@
             icon.className = 'bi bi-stars';
             icon.setAttribute('aria-hidden', 'true');
             var copy = document.createElement('p');
-            copy.textContent = 'Ask GekkoAi to check availability or prepare a booking. Writes wait for approval.';
+            copy.textContent = 'Ask GekkoAi to use this SBU\'s MCP operations. Writes wait for approval.';
             empty.appendChild(icon);
             empty.appendChild(copy);
             thread.appendChild(empty);

@@ -39,6 +39,7 @@
     <form method="post" action="{{ route('admin.connectors.health', $connector) }}" class="mt-3">
         @csrf
         <button class="btn btn-outline-secondary" type="submit">Run health check</button>
+        <p class="muted mt-2 mb-0">A successful check lists this SBU's MCP tools and auto-adds the matching operations.</p>
     </form>
 </div>
 @endsection

@@ -98,6 +98,15 @@ final class FakeSbuMcp
                 'get-booking' => self::get($arguments),
                 'list-bookings' => self::list($arguments),
                 'cancel-booking' => self::cancel($arguments),
+                'list_campaigns' => ['success' => true, 'message' => 'Campaigns loaded.', 'data' => ['items' => [['id' => 11, 'name' => 'Inner Cove Spring', 'status' => 'active']]]],
+                'list_activities' => ['success' => true, 'message' => 'Ads loaded.', 'data' => ['items' => [['id' => 21, 'name' => 'Spring reel', 'status' => 'active']]]],
+                'get_dashboard' => ['success' => true, 'message' => 'Dashboard loaded.', 'data' => ['campaigns' => 1, 'ads' => 1]],
+                'search_products' => ['success' => true, 'message' => 'Products loaded.', 'data' => ['items' => [['id' => 31, 'title' => 'Harbor Festival', 'status' => 'active']]]],
+                'search_orders' => ['success' => true, 'message' => 'Orders loaded.', 'data' => ['items' => []]],
+                'get_order' => ['success' => true, 'message' => 'Order loaded.', 'data' => ['id' => 41, 'reference' => 'TB-41']],
+                'whoami' => ['success' => true, 'message' => 'Signed in.', 'data' => ['role' => 'admin']],
+                'list_merchants' => ['success' => true, 'message' => 'Merchants loaded.', 'data' => ['items' => [['id' => 1, 'name' => 'Masterchefs']]]],
+                'list_products' => ['success' => true, 'message' => 'Products loaded.', 'data' => ['items' => []]],
                 default => throw new \RuntimeException('Unknown tool'),
             };
         } catch (\RuntimeException $exception) {
@@ -268,29 +277,61 @@ final class FakeSbuMcp
     {
         if (str_contains($url, '/masterchefs/')) {
             return [
-                ['name' => 'whoami'],
-                ['name' => 'list_merchants'],
-                ['name' => 'list_products'],
+                self::tool('whoami', 'Return the signed-in administrator.', [], [], true),
+                self::tool('list_merchants', 'List merchants available to administration.', ['q' => ['type' => 'string']], [], true),
+                self::tool('list_products', 'List products for the selected merchant.', ['q' => ['type' => 'string']], [], true),
             ];
         }
         if (str_contains($url, '/ticketbooth/')) {
             return [
-                ['name' => 'search_orders'],
-                ['name' => 'get_order'],
+                self::tool('search_products', 'Search the product catalog by title or status.', ['q' => ['type' => 'string'], 'status' => ['type' => 'string']], [], true),
+                self::tool('search_orders', 'Search orders by reference, buyer, or status.', ['q' => ['type' => 'string'], 'status' => ['type' => 'string']], [], true),
+                self::tool('get_order', 'Return one order by id or reference.', ['order_id' => ['type' => 'integer'], 'reference' => ['type' => 'string']], [], true),
+            ];
+        }
+        if (str_contains($url, '/campaigniq/')) {
+            return [
+                self::tool('get_dashboard', 'Load the selected SBU dashboard.', ['sbu_id' => ['type' => 'integer']], [], true),
+                self::tool('list_campaigns', 'List campaigns for the selected SBU.', ['search' => ['type' => 'string'], 'status' => ['type' => 'string']], [], true),
+                self::tool('list_activities', 'List advertisements for a campaign.', ['campaign_id' => ['type' => 'integer'], 'status' => ['type' => 'string']], ['campaign_id'], true),
+                self::tool('create_campaign', 'Create a campaign in the selected SBU.', ['name' => ['type' => 'string'], 'marketing_channel_id' => ['type' => 'integer']], ['name', 'marketing_channel_id'], false),
+                self::tool('delete_campaign', 'Delete a campaign from CampaignIQ only.', ['campaign_id' => ['type' => 'integer']], ['campaign_id'], false, true),
             ];
         }
         if (str_contains($url, '/the-inner-cove/')) {
             return [
-                ['name' => 'quote-booking'],
-                ['name' => 'create-booking'],
-                ['name' => 'get-booking'],
-                ['name' => 'list-bookings'],
-                ['name' => 'cancel-booking'],
+                self::tool('quote-booking', 'Price a stay and check availability.', ['arrival' => ['type' => 'string'], 'departure' => ['type' => 'string'], 'guests' => ['type' => 'integer']], ['arrival', 'departure'], true),
+                self::tool('create-booking', 'Create a confirmed guest stay.', ['arrival' => ['type' => 'string'], 'departure' => ['type' => 'string'], 'name' => ['type' => 'string'], 'confirm' => ['type' => 'boolean']], ['arrival', 'departure', 'confirm'], false),
+                self::tool('get-booking', 'Show one booking.', ['id' => ['type' => 'integer']], ['id'], true),
+                self::tool('list-bookings', 'List retreat bookings.', ['q' => ['type' => 'string'], 'status' => ['type' => 'string']], [], true),
+                self::tool('cancel-booking', 'Cancel a booking and free its nights.', ['id' => ['type' => 'integer'], 'confirm' => ['type' => 'boolean']], ['id', 'confirm'], false, true),
             ];
         }
 
         return [
-            ['name' => 'whoami'],
+            self::tool('whoami', 'Return the signed-in administrator.', [], [], true),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $properties
+     * @param  list<string>  $required
+     * @return array<string, mixed>
+     */
+    private static function tool(string $name, string $description, array $properties, array $required, bool $readOnly, bool $destructive = false): array
+    {
+        return [
+            'name' => $name,
+            'description' => $description,
+            'inputSchema' => [
+                'type' => 'object',
+                'properties' => $properties,
+                'required' => $required,
+            ],
+            'annotations' => [
+                'readOnlyHint' => $readOnly,
+                'destructiveHint' => $destructive,
+            ],
         ];
     }
 
