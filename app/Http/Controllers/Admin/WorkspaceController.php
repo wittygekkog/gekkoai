@@ -77,7 +77,9 @@ class WorkspaceController extends Controller
                 ->find($transcriptId);
         }
 
-        return view('admin.workspace.show', compact('conversation', 'tenants', 'conversations', 'operation', 'pendingTranscript'));
+        $artifacts = $this->chat->artifacts($conversation);
+
+        return view('admin.workspace.show', compact('conversation', 'tenants', 'conversations', 'operation', 'pendingTranscript', 'artifacts'));
     }
 
     public function message(MessageRequest $request, AiConversation $conversation): RedirectResponse|JsonResponse

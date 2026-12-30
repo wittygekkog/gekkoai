@@ -95,6 +95,37 @@
         if (thread) { thread.scrollTop = thread.scrollHeight; }
     }
 
+    // Tall reply cards are read from their top, so keep the question and the card header in view.
+    function revealLatest() {
+        scrollThread();
+        var last = thread.lastElementChild;
+        if (!last || !last.classList.contains('with-art')) { return; }
+        var anchor = last.previousElementSibling && last.previousElementSibling.classList.contains('user') ? last.previousElementSibling : last;
+        var offset = anchor.getBoundingClientRect().top - thread.getBoundingClientRect().top - 12;
+        if (offset < 0) { thread.scrollTop += offset; }
+    }
+
+    // Swap a plain reply for its card. Returns where follow-up forms go, or false to skip them.
+    function mountArtifact(container, artifact, id, text, latest, fresh) {
+        if (!window.ReplyArtifacts || !artifact) { return container; }
+        var host = window.ReplyArtifacts.mount(container, artifact, { id: id, text: text || '', latest: latest, fresh: fresh });
+        return host === null ? container : host;
+    }
+
+    function showPending(text) {
+        if (!window.ReplyArtifacts) { return; }
+        var empty = document.getElementById('workspaceEmpty');
+        if (empty) { empty.hidden = true; }
+        thread.appendChild(window.ReplyArtifacts.typing(text));
+        scrollThread();
+    }
+
+    function clearPendingReply() {
+        thread.querySelectorAll('.is-pending').forEach(function (node) { node.remove(); });
+        var empty = document.getElementById('workspaceEmpty');
+        if (empty) { empty.hidden = false; }
+    }
+
     function resizeComposer() {
         if (!messageBody) { return; }
         messageBody.style.height = 'auto';
@@ -146,8 +177,23 @@
         return null;
     }
 
+    var bookingIntent = false;
+
+    // Discovered MCP operations use their own field names.
+    function fieldLabel(key) {
+        if (bookingIntent && fieldLabels[key]) { return fieldLabels[key]; }
+        var label = String(key).replace(/_/g, ' ').replace(/\bid\b/, 'ID');
+        return label.charAt(0).toUpperCase() + label.slice(1);
+    }
+
+    function fieldValue(raw) {
+        if (typeof raw === 'boolean') { return raw ? 'Yes' : 'No'; }
+        return (raw !== null && typeof raw === 'object') ? JSON.stringify(raw) : String(raw == null ? '' : raw);
+    }
+
     function appendText(parent, text) {
         var node = document.createElement('div');
+        node.className = 'message-body';
         node.textContent = text || '';
         parent.appendChild(node);
     }
@@ -163,7 +209,7 @@
             var label = document.createElement('label');
             label.className = 'form-label mt-2';
             label.setAttribute('for', 'field-' + field);
-            label.textContent = fieldLabels[field] || field;
+            label.textContent = fieldLabel(field);
             var input = document.createElement('input');
             input.className = 'form-control';
             input.id = 'field-' + field;
@@ -193,10 +239,9 @@
             var row = document.createElement('div');
             row.className = 'field-row';
             var label = document.createElement('span');
-            label.textContent = fieldLabels[key] || key;
+            label.textContent = fieldLabel(key);
             var value = document.createElement('strong');
-            var raw = parameters[key];
-            value.textContent = (raw !== null && typeof raw === 'object') ? JSON.stringify(raw) : String(raw == null ? '' : raw);
+            value.textContent = fieldValue(parameters[key]);
             row.appendChild(label);
             row.appendChild(value);
             card.appendChild(row);
@@ -260,7 +305,7 @@
             thread.appendChild(empty);
             return;
         }
-        messages.forEach(function (message) {
+        messages.forEach(function (message, index) {
             var article = document.createElement('article');
             article.className = 'bubble ' + (message.role === 'user' ? 'user' : 'assistant');
             var who = document.createElement('div');
@@ -269,17 +314,19 @@
             var text = document.createElement('div');
             text.className = 'text';
             appendText(text, message.content);
-            if (message.message_type === 'clarification') {
-                renderClarification(text, missing);
-            }
-            if (message.message_type === 'approval_request') {
-                renderApproval(text, message, operation);
-            }
             article.appendChild(who);
             article.appendChild(text);
+            var latest = index === messages.length - 1;
+            var host = mountArtifact(text, message.artifact, message.id, message.content, latest, latest);
+            if (host && message.message_type === 'clarification' && (bookingIntent || latest)) {
+                renderClarification(host, missing);
+            }
+            if (host && message.message_type === 'approval_request') {
+                renderApproval(host, message, operation);
+            }
             thread.appendChild(article);
         });
-        scrollThread();
+        revealLatest();
     }
 
     function renderInspector(data) {
@@ -309,19 +356,22 @@
         inspectorFields.replaceChildren();
         var params = operation.parameters || {};
         var missing = operation.missing_fields || [];
-        Object.keys(fieldLabels).forEach(function (key) {
+        var keys = bookingIntent ? Object.keys(fieldLabels) : Object.keys(params).concat(missing.filter(function (key) {
+            return !Object.prototype.hasOwnProperty.call(params, key);
+        }));
+        keys.forEach(function (key) {
             if (!Object.prototype.hasOwnProperty.call(params, key) && missing.indexOf(key) === -1) { return; }
             var row = document.createElement('div');
             row.className = 'field-row';
             var label = document.createElement('span');
-            label.textContent = fieldLabels[key];
+            label.textContent = fieldLabel(key);
             var value = document.createElement('span');
             if (missing.indexOf(key) !== -1 || params[key] == null || params[key] === '') {
                 value.className = 'missing';
                 value.textContent = 'Missing';
             } else {
                 value.className = 'ok';
-                value.textContent = String(params[key]);
+                value.textContent = fieldValue(params[key]);
             }
             row.appendChild(label);
             row.appendChild(value);
@@ -337,6 +387,8 @@
     }
 
     function applyWorkspace(data) {
+        var current = latestOperation(data);
+        bookingIntent = !!current && String(current.intent || '').indexOf('booking.') === 0;
         renderThread(data);
         renderInspector(data);
     }
@@ -360,9 +412,13 @@
         }
         setBusy(true);
         showAlert('');
-        showBar(false);
-        setNote('GekkoAi is working…');
-        bar.classList.remove('d-none');
+        if (window.ReplyArtifacts) {
+            showPending(text);
+            if (text !== '') { messageBody.value = ''; resizeComposer(); }
+        } else {
+            showBar(false);
+            setNote('GekkoAi is working…');
+        }
         return request(messageUrl, {
             method: 'POST',
             headers: csrfHeaders({ 'Content-Type': 'application/json' }),
@@ -382,6 +438,7 @@
             showAlert('The instruction could not be sent. Try again.');
             if (text !== '') { messageBody.value = text; resizeComposer(); }
         }).finally(function () {
+            clearPendingReply();
             setBusy(false);
             if (state === 'idle') { bar.classList.add('d-none'); }
             messageBody.focus();
@@ -743,7 +800,9 @@
             sendInstruction('', formFields(form));
             return;
         }
+        if (busy) { return; }
         setBusy(true);
+        showPending('');
         var data = new FormData(form);
         request(form.action, {
             method: 'POST',
@@ -760,6 +819,7 @@
         }).catch(function () {
             showAlert('That action could not be completed.');
         }).finally(function () {
+            clearPendingReply();
             setBusy(false);
         });
     });
@@ -825,8 +885,27 @@
         if (event.key === 'Escape') { closePanels(); }
     });
 
+    if (window.ReplyArtifacts) {
+        window.ReplyArtifacts.onSend(function (prompt) {
+            if (state === 'recording' || pendingSend) { return; }
+            sendInstruction(prompt);
+        });
+        var initialArtifacts = @json((object) ($artifacts ?? []));
+        var replies = thread.querySelectorAll('[data-message-id]');
+        replies.forEach(function (container, index) {
+            var id = container.dataset.messageId;
+            if (!initialArtifacts[id]) { return; }
+            var plain = container.querySelector('.message-body');
+            var forms = Array.prototype.slice.call(container.querySelectorAll('.draft-card'));
+            var host = mountArtifact(container, initialArtifacts[id], id, plain ? plain.textContent : '', index === replies.length - 1, false);
+            forms.forEach(function (form) {
+                if (host === false) { form.remove(); } else if (host !== container) { host.appendChild(form); }
+            });
+        });
+    }
+
     restoreDraft();
-    scrollThread();
+    revealLatest();
     messageBody.focus();
 })();
 </script>

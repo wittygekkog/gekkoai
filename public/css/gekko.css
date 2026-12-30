@@ -233,6 +233,9 @@ html[data-theme="dark"] .bubble.user .text { background: #2a2842; }
 .draft-card, .gate-card { border: 1px solid var(--gk-line); border-radius: 12px; padding: 10px; margin-top: 8px; background: var(--gk-card); }
 .inspector .gate-card { margin-top: 0; }
 .field-row { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid var(--gk-line); }
+.field-row > :last-child { min-width: 0; overflow-wrap: anywhere; text-align: right; }
+/* Keep the line breaks of detailed MCP answers and wrap long values on narrow screens. */
+.bubble .message-body { white-space: pre-line; overflow-wrap: anywhere; }
 .missing { color: var(--gk-danger); font-weight: 700; }
 .ok { color: var(--gk-success); font-weight: 700; }
 .composer-dock {

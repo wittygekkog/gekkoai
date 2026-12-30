@@ -9,6 +9,7 @@ use App\Models\AiConversation;
 use App\Models\AiTranscription;
 use App\Services\Mobile\PlatformPayload;
 use App\Services\Operations\InstructionPipeline;
+use App\Services\Operations\ReplyArtifactBuilder;
 use Illuminate\Http\UploadedFile;
 
 /**
@@ -21,7 +22,18 @@ final class WorkspaceChatService
         private readonly InstructionPipeline $pipeline,
         private readonly AudioIntakeService $audio,
         private readonly PlatformPayload $payload,
+        private readonly ReplyArtifactBuilder $artifacts,
     ) {}
+
+    /**
+     * Cards for the server-rendered thread.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    public function artifacts(AiConversation $conversation): array
+    {
+        return $this->artifacts->forConversation($conversation);
+    }
 
     /**
      * Current thread, messages, and latest operation for the live workspace.
@@ -39,7 +51,14 @@ final class WorkspaceChatService
             'operations.steps',
         ]);
 
-        return $this->payload->workspace($conversation);
+        $workspace = $this->payload->workspace($conversation);
+        $artifacts = $this->artifacts->forConversation($conversation);
+        $workspace['messages'] = collect($workspace['messages'])
+            ->map(static fn (array $message): array => $message + ['artifact' => $artifacts[$message['id']] ?? null])
+            ->values()
+            ->all();
+
+        return $workspace;
     }
 
     /**

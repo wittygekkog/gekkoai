@@ -127,7 +127,7 @@ final class McpOperationAdapter
                 continue;
             }
             if (array_key_exists($field, $parameters) && $parameters[$field] !== null && $parameters[$field] !== '') {
-                $arguments[$field] = $parameters[$field];
+                $arguments[$field] = $this->typed($parameters[$field], is_array($properties[$field]) ? $properties[$field] : []);
             }
         }
         if (isset($properties['q']) && ! isset($arguments['q']) && isset($parameters['reference'])) {
@@ -144,6 +144,29 @@ final class McpOperationAdapter
         }
 
         return $arguments;
+    }
+
+    /**
+     * Send numbers and booleans in the type the tool schema declares.
+     *
+     * @param  array<string, mixed>  $schema
+     */
+    private function typed(mixed $value, array $schema): mixed
+    {
+        $type = $schema['type'] ?? null;
+        if (is_array($type)) {
+            $type = array_values(array_diff($type, ['null']))[0] ?? null;
+        }
+        if (! is_string($value)) {
+            return $value;
+        }
+
+        return match (true) {
+            $type === 'integer' && preg_match('/^-?\d{1,18}$/', $value) === 1 => (int) $value,
+            $type === 'number' && is_numeric($value) => $value + 0,
+            $type === 'boolean' => filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? $value,
+            default => $value,
+        };
     }
 
     /**
@@ -295,7 +318,7 @@ final class McpOperationAdapter
             $data['email'] = $data['email'] ?? ($data['guest']['email'] ?? null);
             $data['mobile'] = $data['mobile'] ?? ($data['guest']['mobile'] ?? null);
         }
-        if (isset($data['id']) && ! isset($data['booking_id'])) {
+        if (str_starts_with($operation, 'booking.') && isset($data['id']) && ! isset($data['booking_id'])) {
             $data['booking_id'] = $data['id'];
         }
         if ($operation === 'booking.check_availability') {

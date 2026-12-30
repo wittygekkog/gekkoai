@@ -2,6 +2,9 @@
 @section('title', $conversation->title)
 @section('crumb', 'AI Workspace')
 @section('body_class', 'page-workspace')
+@push('styles')
+<link rel="stylesheet" href="{{ versionedAsset('css/reply-artifacts.css') }}">
+@endpush
 @section('content')
 @php
     $params = $operation?->parameters ?? [];
@@ -17,6 +20,12 @@
         'guests' => 'Guests',
         'reference' => 'Reference',
     ];
+    // Discovered MCP operations use their own field names.
+    $isBooking = str_starts_with((string) $operation?->intent, 'booking.');
+    $fieldLabel = fn (string $key): string => $isBooking && isset($fields[$key])
+        ? $fields[$key]
+        : ucfirst(preg_replace('/\bid\b/', 'ID', str_replace('_', ' ', $key)));
+    $inspectorKeys = $isBooking ? array_keys($fields) : array_unique(array_merge(array_keys($params), $missing));
 @endphp
 <div class="workspace" id="workspaceRoot"
      data-conversation="{{ $conversation->id }}"
@@ -67,13 +76,13 @@
             @forelse ($conversation->messages as $message)
                 <article class="bubble {{ $message->role === 'user' ? 'user' : 'assistant' }}">
                     <div class="who">{{ $message->role === 'user' ? 'You' : 'AI' }}</div>
-                    <div class="text">
-                        <div>{{ $message->content }}</div>
-                        @if ($message->message_type === 'clarification' && $missing !== [])
+                    <div class="text" data-message-id="{{ $message->id }}">
+                        <div class="message-body">{{ $message->content }}</div>
+                        @if ($message->message_type === 'clarification' && $missing !== [] && ($isBooking || $loop->last))
                             <form class="draft-card" method="post" action="{{ route('admin.workspace.message', $conversation) }}" data-workspace-form="fields">
                                 @csrf
                                 @foreach ($missing as $field)
-                                    <label class="form-label mt-2" for="field-{{ $field }}">{{ $fields[$field] ?? $field }}</label>
+                                    <label class="form-label mt-2" for="field-{{ $field }}">{{ $fieldLabel($field) }}</label>
                                     <input class="form-control" id="field-{{ $field }}" name="fields[{{ $field }}]" @if($field === 'guests') type="number" min="1" max="18" @endif>
                                 @endforeach
                                 <button class="btn btn-gk mt-3" type="submit">Send details</button>
@@ -88,7 +97,7 @@
                             @endphp
                             <div class="draft-card">
                                 @foreach (($message->structured_content['parameters'] ?? []) as $key => $value)
-                                    <div class="field-row"><span>{{ $fields[$key] ?? $key }}</span><strong>{{ is_scalar($value) ? $value : json_encode($value) }}</strong></div>
+                                    <div class="field-row"><span>{{ $fieldLabel((string) $key) }}</span><strong>{{ is_bool($value) ? ($value ? 'Yes' : 'No') : (is_scalar($value) ? $value : json_encode($value)) }}</strong></div>
                                 @endforeach
                                 @if ($approval && $approval->status === 'pending')
                                     <form class="d-flex gap-2 mt-3 flex-wrap" method="post" action="{{ route('admin.approvals.approve', $approvalId) }}" data-workspace-form="approve">
@@ -169,14 +178,14 @@
         <div class="gate-card">
             <div class="muted">Required fields</div>
             <div id="inspectorFields">
-                @foreach ($fields as $key => $label)
+                @foreach ($inspectorKeys as $key)
                     @if (array_key_exists($key, $params) || in_array($key, $missing, true))
                         <div class="field-row">
-                            <span>{{ $label }}</span>
+                            <span>{{ $fieldLabel((string) $key) }}</span>
                             @if (in_array($key, $missing, true) || ! isset($params[$key]) || $params[$key] === '')
                                 <span class="missing">Missing</span>
                             @else
-                                <span class="ok">{{ $params[$key] }}</span>
+                                <span class="ok">{{ is_bool($params[$key]) ? ($params[$key] ? 'Yes' : 'No') : (is_scalar($params[$key]) ? $params[$key] : json_encode($params[$key])) }}</span>
                             @endif
                         </div>
                     @endif
@@ -197,5 +206,6 @@
 </div>
 @endsection
 @push('scripts')
+<script src="{{ versionedAsset('js/reply-artifacts.js') }}"></script>
 @include('admin.workspace.chat-script')
 @endpush

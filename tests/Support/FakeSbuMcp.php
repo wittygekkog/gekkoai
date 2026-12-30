@@ -18,10 +18,22 @@ final class FakeSbuMcp
 
     public static int $nextId = 1;
 
+    /** @var list<array<string, mixed>> */
+    public static array $campaigns = [];
+
     public static function reset(): void
     {
         self::$bookings = [];
         self::$nextId = 1;
+        self::$campaigns = [[
+            'id' => 11,
+            'name' => 'Inner Cove Spring',
+            'status' => 'active',
+            'channel' => ['id' => 1, 'name' => 'Facebook'],
+            'daily_budget' => 160,
+            'access_token' => 'hidden-value',
+            'performance' => ['clicks' => 82, 'impressions' => 4079],
+        ]];
     }
 
     public static function fake(): void
@@ -98,7 +110,12 @@ final class FakeSbuMcp
                 'get-booking' => self::get($arguments),
                 'list-bookings' => self::list($arguments),
                 'cancel-booking' => self::cancel($arguments),
-                'list_campaigns' => ['success' => true, 'message' => 'Campaigns loaded.', 'data' => ['items' => [['id' => 11, 'name' => 'Inner Cove Spring', 'status' => 'active']]]],
+                'list_campaigns' => ['success' => true, 'message' => 'Campaigns loaded.', 'data' => ['items' => array_values(array_filter(
+                    self::$campaigns,
+                    static fn (array $campaign): bool => ! isset($arguments['status']) || $campaign['status'] === $arguments['status'],
+                ))]],
+                'get_campaign' => ['success' => true, 'message' => 'Campaign loaded.', 'data' => ['campaign' => collect(self::$campaigns)->firstWhere('id', $arguments['campaign_id'] ?? null) ?? throw new \RuntimeException('Campaign not found.')]],
+                'delete_campaign' => ['success' => true, 'message' => 'Campaign deleted.', 'data' => ['id' => (string) ($arguments['campaign_id'] ?? '')]],
                 'list_activities' => ['success' => true, 'message' => 'Ads loaded.', 'data' => ['items' => [['id' => 21, 'name' => 'Spring reel', 'status' => 'active']]]],
                 'get_dashboard' => ['success' => true, 'message' => 'Dashboard loaded.', 'data' => ['campaigns' => 1, 'ads' => 1]],
                 'search_products' => ['success' => true, 'message' => 'Products loaded.', 'data' => ['items' => [['id' => 31, 'title' => 'Harbor Festival', 'status' => 'active']]]],
@@ -293,6 +310,7 @@ final class FakeSbuMcp
             return [
                 self::tool('get_dashboard', 'Load the selected SBU dashboard.', ['sbu_id' => ['type' => 'integer']], [], true),
                 self::tool('list_campaigns', 'List campaigns for the selected SBU.', ['search' => ['type' => 'string'], 'status' => ['type' => 'string']], [], true),
+                self::tool('get_campaign', 'Get one campaign in the selected SBU.', ['campaign_id' => ['type' => 'integer']], ['campaign_id'], true),
                 self::tool('list_activities', 'List advertisements for a campaign.', ['campaign_id' => ['type' => 'integer'], 'status' => ['type' => 'string']], ['campaign_id'], true),
                 self::tool('create_campaign', 'Create a campaign in the selected SBU.', ['name' => ['type' => 'string'], 'marketing_channel_id' => ['type' => 'integer']], ['name', 'marketing_channel_id'], false),
                 self::tool('delete_campaign', 'Delete a campaign from CampaignIQ only.', ['campaign_id' => ['type' => 'integer']], ['campaign_id'], false, true),

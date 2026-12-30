@@ -20,7 +20,10 @@ final class InstructionAnalyzer
         'anim' => 6, 'pito' => 7, 'walo' => 8, 'siyam' => 9, 'sampu' => 10,
     ];
 
-    public function __construct(private readonly DateRangeParser $dates) {}
+    public function __construct(
+        private readonly DateRangeParser $dates,
+        private readonly DiscoveredOperationResolver $discovered,
+    ) {}
 
     /**
      * @param  array<string, mixed>  $input
@@ -70,12 +73,34 @@ final class InstructionAnalyzer
         }
 
         $intent = $this->intent($text, $parameters, $operations, $draftIntent, $hasOpenDraft);
+
+        $resolved = null;
+        // An answer to an open booking draft stays with that booking.
+        $bookingDraft = is_string($draftIntent) && str_starts_with($draftIntent, 'booking.') && $hasOpenDraft;
+        if ($intent === null && ! $bookingDraft) {
+            $resolved = $this->discovered->resolve([
+                'instruction' => $text,
+                'operations' => $operations,
+                'draft_intent' => $draftIntent,
+                'draft_parameters' => $draft,
+                'history' => $input['history'] ?? [],
+                'lookup' => $injection ? null : ($input['lookup'] ?? null),
+                'tenant_name' => $input['tenant_name'] ?? '',
+                'extracted' => array_filter([
+                    'email' => $extracted['email'] ?? null,
+                    'mobile' => $extracted['mobile'] ?? null,
+                    'guests' => $extracted['guests'] ?? null,
+                    'reference' => $extracted['reference'] ?? null,
+                    'arrival' => $parsed['arrival'],
+                    'departure' => $parsed['departure'],
+                ], static fn ($value): bool => $value !== null),
+            ]);
+        }
+        $intent ??= $resolved['intent'] ?? $this->fallbackIntent($draftIntent, $operations);
+
         $supported = $intent === 'draft.cancel' || isset($operations[$intent]);
         if (! $supported) {
             $intent = 'unsupported';
-        }
-        if ($supported && $intent !== 'draft.cancel') {
-            $parameters = $this->enrich($text, $intent, $parameters, $operations);
         }
 
         if ($intent === 'booking.update' && $this->mutableFields($parameters) === []) {
@@ -85,6 +110,13 @@ final class InstructionAnalyzer
         $missing = $supported && $intent !== 'draft.cancel'
             ? $this->missing($intent, $parameters, $operations)
             : [];
+
+        // Discovered tools keep only their own schema fields; booking-only checks do not apply.
+        if ($resolved !== null) {
+            $parameters = $resolved['parameters'];
+            $missing = $resolved['missing'];
+            $ambiguities = $resolved['ambiguities'];
+        }
 
         $candidates = match ($intent) {
             'booking.create' => array_values(array_filter(
@@ -117,6 +149,28 @@ final class InstructionAnalyzer
      */
     public function applyOverrides(AnalysisResult $result, array $overrides, array $operations): AnalysisResult
     {
+        if ($result->supported && $this->discovered->handles($result->intent, $operations)) {
+            $applied = $this->discovered->override($result->intent, $result->parameters, $overrides, $operations);
+
+            $ambiguities = $applied['missing'] === [] ? [] : $result->ambiguities;
+
+            // Answering the question resolves the earlier ambiguity, so the read can run directly.
+            return new AnalysisResult(
+                intent: $result->intent,
+                parameters: $applied['parameters'],
+                missingFields: $applied['missing'],
+                ambiguities: $ambiguities,
+                candidateOperations: $result->candidateOperations,
+                requiresValidation: $result->requiresValidation,
+                supported: $result->supported,
+                extractionConsistent: $ambiguities === [],
+                cancelDraft: $result->cancelDraft,
+                promptInjectionDetected: $result->promptInjectionDetected,
+                isQuestion: $result->isQuestion,
+                analyzer: $result->analyzer,
+            );
+        }
+
         $parameters = $result->parameters;
         foreach ($this->aliases($overrides) as $key => $value) {
             if ($value !== null && $value !== '') {
@@ -156,7 +210,7 @@ final class InstructionAnalyzer
      * @param  array<string, mixed>  $parameters
      * @param  array<string, mixed>  $operations
      */
-    private function intent(string $text, array $parameters, array $operations, ?string $draftIntent, bool $hasOpenDraft): string
+    private function intent(string $text, array $parameters, array $operations, ?string $draftIntent, bool $hasOpenDraft): ?string
     {
         $has = static fn (string $name): bool => isset($operations[$name]);
 
@@ -189,10 +243,14 @@ final class InstructionAnalyzer
             return 'booking.create';
         }
 
-        $discovered = $this->discoveredIntent($text, $operations);
-        if ($discovered !== null) {
-            return $discovered;
-        }
+        return null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $operations
+     */
+    private function fallbackIntent(?string $draftIntent, array $operations): string
+    {
         if ($draftIntent === 'draft.cancel') {
             return 'draft.cancel';
         }
@@ -201,185 +259,6 @@ final class InstructionAnalyzer
         }
 
         return 'unsupported';
-    }
-
-    /**
-     * Match an instruction to one discovered MCP operation using the tool name and description.
-     *
-     * @param  array<string, mixed>  $operations
-     */
-    private function discoveredIntent(string $text, array $operations): ?string
-    {
-        $tokens = $this->tokens($text);
-        if ($tokens === []) {
-            return null;
-        }
-
-        $wantsWrite = preg_match('/\b(create|add|update|edit|save|delete|remove|pause|resume|publish|cancel|sync|clone)\b/i', $text) === 1;
-        $best = null;
-        $bestScore = 0;
-        $bestNameHits = -1;
-        $bestMissing = PHP_INT_MAX;
-        foreach ($operations as $name => $meta) {
-            if (! is_string($name) || str_starts_with($name, 'booking.') || ! is_array($meta)) {
-                continue;
-            }
-            $score = $this->scoreOperation($tokens, $name, $meta, $wantsWrite);
-            $nameHits = $this->nameHits($tokens, $name);
-            $missing = $this->unsatisfiedRequired($meta);
-            $better = $score > $bestScore
-                || ($score === $bestScore && $nameHits > $bestNameHits)
-                || ($score === $bestScore && $nameHits === $bestNameHits && $missing < $bestMissing);
-            if ($better) {
-                $bestScore = $score;
-                $bestNameHits = $nameHits;
-                $bestMissing = $missing;
-                $best = $name;
-            }
-        }
-
-        if ($best === null || $bestScore < 4) {
-            return null;
-        }
-
-        return $best;
-    }
-
-    /**
-     * @param  list<string>  $tokens
-     * @param  array<string, mixed>  $meta
-     */
-    private function scoreOperation(array $tokens, string $name, array $meta, bool $wantsWrite): int
-    {
-        $nameTokens = $this->tokens($name);
-        $descriptionTokens = $this->tokens((string) ($meta['description'] ?? ''));
-        $verbs = ['list', 'get', 'search', 'find', 'show', 'load', 'fetch'];
-        $score = 0;
-        $nounHits = 0;
-        foreach ($tokens as $token) {
-            $verb = in_array($token, $verbs, true);
-            if (in_array($token, $nameTokens, true)) {
-                $score += $verb ? 1 : 4;
-                if (! $verb) {
-                    $nounHits++;
-                }
-            } elseif (in_array($token, $descriptionTokens, true)) {
-                $score += $verb ? 0 : 1;
-                if (! $verb) {
-                    $nounHits++;
-                }
-            }
-        }
-        if ($nounHits === 0) {
-            return 0;
-        }
-        $readOnly = (bool) ($meta['read_only'] ?? false);
-        if ($wantsWrite && ! $readOnly) {
-            $score += 2;
-        }
-        if (! $wantsWrite && $readOnly) {
-            $score += 2;
-        }
-        if (! $wantsWrite && ! $readOnly) {
-            $score -= 3;
-        }
-        if (in_array('dashboard', $tokens, true) && in_array('dashboard', $nameTokens, true)) {
-            $score += 6;
-        }
-        $score -= $this->unsatisfiedRequired($meta);
-
-        return $score;
-    }
-
-    /**
-     * @param  list<string>  $tokens
-     */
-    private function nameHits(array $tokens, string $name): int
-    {
-        $verbs = ['list', 'get', 'search', 'find', 'show', 'load', 'fetch'];
-
-        return count(array_diff(array_intersect($tokens, $this->tokens($name)), $verbs));
-    }
-
-    /**
-     * @param  array<string, mixed>  $meta
-     */
-    private function unsatisfiedRequired(array $meta): int
-    {
-        $required = is_array($meta['required'] ?? null) ? $meta['required'] : [];
-
-        return count($required);
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function tokens(string $text): array
-    {
-        $normalized = strtolower(str_replace(['_', '-', '.', '/'], ' ', $text));
-        $parts = preg_split('/[^a-z0-9]+/', $normalized) ?: [];
-        $stop = ['the', 'a', 'an', 'of', 'for', 'to', 'and', 'or', 'me', 'my', 'please', 'show', 'give', 'provide', 'what', 'are', 'is', 'from', 'these', 'this', 'that', 'with', 'mcp', 'tool', 'sbu'];
-        $synonyms = [
-            'ads' => 'advertisements',
-            'ad' => 'advertisement',
-            'advertisement' => 'activity',
-            'advertisements' => 'activity',
-            'events' => 'products',
-            'event' => 'product',
-            'tickets' => 'products',
-            'ticket' => 'product',
-            'campaigns' => 'campaign',
-            'merchants' => 'merchant',
-            'orders' => 'order',
-            'bookings' => 'booking',
-            'dashboards' => 'dashboard',
-        ];
-        $tokens = [];
-        foreach ($parts as $part) {
-            if ($part === '' || in_array($part, $stop, true) || strlen($part) < 3) {
-                continue;
-            }
-            $tokens[] = $synonyms[$part] ?? $part;
-        }
-
-        return array_values(array_unique($tokens));
-    }
-
-    /**
-     * @param  array<string, mixed>  $parameters
-     * @param  array<string, mixed>  $operations
-     * @return array<string, mixed>
-     */
-    private function enrich(string $text, string $intent, array $parameters, array $operations): array
-    {
-        $schema = is_array($operations[$intent]['input_schema'] ?? null) ? $operations[$intent]['input_schema'] : [];
-        $properties = is_array($schema['properties'] ?? null) ? $schema['properties'] : [];
-        if ($properties === []) {
-            return $parameters;
-        }
-
-        if ((isset($properties['status']) || isset($properties['q']) || isset($properties['search']))
-            && preg_match('/\b(active|paused|draft|pending|archived|published)\b/i', $text, $status) === 1) {
-            $parameters['status'] = strtolower($status[1]);
-        }
-        if (isset($properties['q']) && ! isset($parameters['q']) && isset($parameters['reference'])) {
-            $parameters['q'] = $parameters['reference'];
-        }
-        if (isset($properties['search']) && ! isset($parameters['search']) && isset($parameters['q'])) {
-            $parameters['search'] = $parameters['q'];
-        }
-        foreach (['campaign_id', 'activity_id', 'product_id', 'order_id', 'partner_id', 'customer_id', 'id'] as $field) {
-            if (! isset($properties[$field]) || isset($parameters[$field])) {
-                continue;
-            }
-            if (preg_match('/\b'.$field.'\s*[:=]?\s*([A-Za-z0-9-]{1,64})\b/i', $text, $match) === 1) {
-                $parameters[$field] = $match[1];
-            } elseif (isset($parameters['reference']) && in_array($field, ['id', 'campaign_id', 'product_id', 'order_id'], true)) {
-                $parameters[$field] = $parameters['reference'];
-            }
-        }
-
-        return $parameters;
     }
 
     /**

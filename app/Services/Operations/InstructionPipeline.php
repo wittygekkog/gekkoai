@@ -58,6 +58,7 @@ final class InstructionPipeline
         private readonly ApprovalWorkflowService $approvals,
         private readonly EmergencyControlService $emergency,
         private readonly McpOperationDiscovery $discovery,
+        private readonly ReadResultFormatter $formatter,
     ) {}
 
     /**
@@ -98,6 +99,12 @@ final class InstructionPipeline
             }
 
             $draft = $this->openDraft($conversation);
+            $operations = $this->operationMap($conversation->tenant);
+            // A failed discovered operation is finished; the next message starts a new request.
+            if ($draft !== null && $draft->status === 'failed' && $this->isDiscovered((string) $draft->intent, $operations)) {
+                $this->states->transition($draft, 'cancelled', 'A new instruction replaced this failed request.', $admin);
+                $draft = null;
+            }
             $created = $draft === null;
             if ($draft === null) {
                 $draft = $this->newRequest($conversation, $admin, $instruction);
@@ -110,8 +117,10 @@ final class InstructionPipeline
                 $this->states->transition($draft, 'analyzing', 'A follow-up instruction was received.', $admin);
             }
 
-            $operations = $this->operationMap($conversation->tenant);
             $analysis = $this->analyzer->analyze([
+                'tenant_name' => (string) $conversation->tenant->name,
+                'history' => $this->readHistory($conversation, $draft, $operations),
+                'lookup' => fn (string $operation, array $parameters): ?array => $this->lookup($draft, $conversation, $admin, $operation, $parameters, $operations),
                 'instruction' => $instruction,
                 'draft_parameters' => $draft->parameters ?? [],
                 'draft_intent' => $created ? null : $draft->intent,
@@ -133,11 +142,12 @@ final class InstructionPipeline
                 return null;
             }
 
-            $duplicate = $this->completedDuplicate($conversation, $analysis);
+            $duplicate = $this->completedDuplicate($conversation, $analysis, $operations);
             if ($duplicate !== null) {
                 $this->states->transition($draft, 'cancelled', 'The same instruction was already completed.', $admin);
                 $reference = $duplicate->executions()->latest('created_at')->first()?->response_data['data']['short_reference'] ?? null;
-                $this->say($conversation, 'assistant', 'assistant', 'That request was already completed'.($reference ? ' with reference '.$reference : '').'. I did not create another booking.');
+                $outcome = $analysis->intent === 'booking.create' ? 'I did not create another booking.' : 'I did not run it again.';
+                $this->say($conversation, 'assistant', 'assistant', 'That request was already completed'.($reference ? ' with reference '.$reference : '').'. '.$outcome);
 
                 return null;
             }
@@ -348,7 +358,7 @@ final class InstructionPipeline
             if ($request->fresh()->status !== 'completed') {
                 $this->states->transition($request->fresh(), 'completed', 'Reconciled with the saved result.', $admin);
             }
-            $this->describeResult($request->conversation, $result, true);
+            $this->describeResult($request->conversation, $result, true, (string) $request->intent);
 
             return $request->fresh();
         }
@@ -421,7 +431,8 @@ final class InstructionPipeline
             return $this->reconcile($request->fresh(), $admin);
         } catch (BusinessRuleException $exception) {
             $this->states->transition($request->fresh(), 'failed', $exception->getMessage(), $admin);
-            $this->say($request->conversation, 'assistant', 'execution_result', $exception->getMessage().' No booking was created.');
+            $outcome = $request->intent === 'booking.create' ? ' No booking was created.' : ($isRead ? '' : ' Nothing was changed.');
+            $this->say($request->conversation, 'assistant', 'execution_result', $exception->getMessage().$outcome);
 
             return $request->fresh();
         } catch (ValidationException $exception) {
@@ -443,9 +454,9 @@ final class InstructionPipeline
 
         $this->states->transition($request->fresh(), 'completed', $isRead ? 'The read finished.' : 'The business unit confirmed the result.', $admin);
         if ($isRead) {
-            $this->describeRead($request->conversation, (string) $request->intent, $result->data);
+            $this->describeRead($request->conversation, (string) $request->intent, $result->data, $request->id);
         } else {
-            $this->describeResult($request->conversation, $result, false);
+            $this->describeResult($request->conversation, $result, false, (string) $request->intent);
         }
         $this->audit->log($request->tenant_id, $admin->id, 'operation.completed', 'ai_operation_request', $request->id, $request->correlation_id, [
             'intent' => $request->intent,
@@ -587,7 +598,7 @@ final class InstructionPipeline
         $request->execution_mode = 'automatic';
         $request->save();
         $summary = $this->readSummary($analysis->intent, $result);
-        $this->say($conversation, 'assistant', 'execution_result', $summary, ['kind' => 'read', 'result' => $result, 'operation_request_id' => $request->id]);
+        $this->say($conversation, 'assistant', 'execution_result', $summary, ['kind' => 'read', 'operation' => $analysis->intent, 'result' => $result, 'operation_request_id' => $request->id]);
     }
 
     /**
@@ -610,6 +621,9 @@ final class InstructionPipeline
             $data = ['success' => false, 'message' => $exception->getMessage()];
         } catch (ValidationException $exception) {
             $data = ['success' => false, 'message' => (string) collect($exception->errors())->flatten()->first()];
+        } catch (ConnectorTimeoutException) {
+            // A read changes nothing, so a timeout is safe to report and retry.
+            $data = ['success' => false, 'message' => 'The business unit took too long to answer. Please try again.'];
         }
 
         $step = new AiOperationStep;
@@ -731,9 +745,16 @@ final class InstructionPipeline
         return $conversation->operations()->whereIn('status', AiOperationRequest::OPEN_STATUSES)->latest('created_at')->first();
     }
 
-    private function completedDuplicate(AiConversation $conversation, AnalysisResult $analysis): ?AiOperationRequest
+    /**
+     * @param  array<string, mixed>  $operations
+     */
+    private function completedDuplicate(AiConversation $conversation, AnalysisResult $analysis, array $operations): ?AiOperationRequest
     {
         if (! $analysis->supported || $analysis->missingFields !== []) {
+            return null;
+        }
+        // Only writes are deduplicated. Asking the same question again fetches fresh data.
+        if (($operations[$analysis->intent]['read_only'] ?? false) === true) {
             return null;
         }
 
@@ -759,6 +780,23 @@ final class InstructionPipeline
     {
         $fields = $analysis->missingFields;
         $lines = $analysis->ambiguities;
+        if (! str_starts_with($analysis->intent, 'booking.')) {
+            $explained = $lines !== [];
+            foreach ($fields as $field) {
+                $isId = $field === 'id' || str_ends_with($field, '_id');
+                if ($isId && $explained) {
+                    $explained = false;
+
+                    continue;
+                }
+                $label = str_replace('_', ' ', (string) preg_replace('/_?id$/', '', $field));
+                $lines[] = $isId
+                    ? 'Which '.($label !== '' ? $label : 'record').' should I use? Reply with its ID or name.'
+                    : 'What should the '.$label.' be?';
+            }
+
+            return [implode("\n", $lines), $analysis->missingFields];
+        }
         if (in_array('email', $fields, true) && in_array('mobile', $fields, true)) {
             $name = (string) ($analysis->parameters['name'] ?? 'the guest');
             $lines[] = 'What email address and mobile number should we use for '.$name.'?';
@@ -876,48 +914,104 @@ final class InstructionPipeline
         if ($intent === 'booking.get') {
             return 'Booking '.($result['short_reference'] ?? $result['reference'] ?? '').' is '.($result['status'] ?? 'loaded').'.';
         }
-        $items = $result['items'] ?? $result['data']['items'] ?? $result['products'] ?? $result['campaigns'] ?? $result['orders'] ?? null;
-        if (is_array($items)) {
-            $labels = [];
-            foreach (array_slice($items, 0, 8) as $item) {
-                if (! is_array($item)) {
-                    continue;
-                }
-                $label = (string) ($item['title'] ?? $item['name'] ?? $item['label'] ?? $item['reference'] ?? $item['id'] ?? '');
-                if ($label !== '') {
-                    $labels[] = $label;
+        return $this->formatter->format($intent, $result);
+    }
+
+    /**
+     * @param  array<string, mixed>  $operations
+     */
+    private function isDiscovered(string $intent, array $operations): bool
+    {
+        return isset($operations[$intent]) && ! str_starts_with($intent, 'booking.');
+    }
+
+    /**
+     * Recent successful reads in this conversation, newest first, so follow-ups can refer to them.
+     *
+     * @param  array<string, mixed>  $operations
+     * @return list<array{operation: string, parameters: array<string, mixed>, result: array<array-key, mixed>}>
+     */
+    private function readHistory(AiConversation $conversation, AiOperationRequest $draft, array $operations): array
+    {
+        $readable = array_keys(array_filter(
+            $operations,
+            fn (array $meta, $name): bool => ($meta['read_only'] ?? false) === true && $this->isDiscovered((string) $name, $operations),
+            ARRAY_FILTER_USE_BOTH,
+        ));
+        if ($readable === []) {
+            return [];
+        }
+
+        $requests = $conversation->operations()
+            ->where('tenant_id', $conversation->tenant_id)
+            ->where(fn ($query) => $query->where('status', 'completed')->orWhere('id', $draft->id))
+            ->with(['steps', 'executions'])
+            ->orderByDesc('id')
+            ->limit(8)
+            ->get();
+
+        $history = [];
+        foreach ($requests as $request) {
+            foreach ($request->executions as $execution) {
+                $data = $execution->response_data['data'] ?? null;
+                if (in_array($request->intent, $readable, true) && is_array($data)) {
+                    $history[] = ['operation' => (string) $request->intent, 'parameters' => $request->parameters ?? [], 'result' => $data];
                 }
             }
-            $summary = 'Found '.count($items).' record'.(count($items) === 1 ? '' : 's');
-            if ($labels !== []) {
-                $summary .= ': '.implode(', ', $labels);
+            // Later steps (the answer) come before earlier lookup steps.
+            foreach ($request->steps->reverse() as $step) {
+                if ($step->status === 'completed' && in_array($step->operation_name, $readable, true) && is_array($step->result)) {
+                    $history[] = ['operation' => (string) $step->operation_name, 'parameters' => $step->parameters ?? [], 'result' => $step->result];
+                }
             }
-
-            return $summary.'.';
-        }
-        if (is_string($result['message'] ?? null) && $result['message'] !== '') {
-            return $result['message'];
         }
 
-        return 'The '.$intent.' lookup finished.';
+        return $history;
+    }
+
+    /**
+     * Helper read that finds the record an instruction refers to. It passes the same policy gate as any read.
+     *
+     * @param  array<string, mixed>  $parameters
+     * @param  array<string, mixed>  $operations
+     * @return array<array-key, mixed>|null
+     */
+    private function lookup(AiOperationRequest $draft, AiConversation $conversation, Admin $admin, string $operation, array $parameters, array $operations): ?array
+    {
+        $meta = $operations[$operation] ?? null;
+        if ($meta === null || ($meta['read_only'] ?? false) !== true || ! $conversation->tenant->hasValidMcpChannel()) {
+            return null;
+        }
+        $probe = new AnalysisResult($operation, $parameters, [], [], [$operation], false, true, true, false, false, true);
+        $score = $this->confidence->evaluate($probe, $this->confidenceContext($probe, $operations));
+        $agent = $draft->agent_id ? Agent::query()->with(['organization', 'tenant', 'toolAssignments'])->find($draft->agent_id) : null;
+        $decision = $this->policy->decide($admin, $conversation->tenant, $probe, $meta, $score, $agent);
+        if (! ($decision['authorized'] ?? false) || ! ($decision['auto_execute_read'] ?? false)) {
+            return null;
+        }
+
+        $result = $this->runRead($draft, $admin, $operation, $parameters);
+
+        return ($result['success'] ?? false) === true ? $result : null;
     }
 
     /**
      * @param  array<string, mixed>  $result
      */
-    private function describeRead(AiConversation $conversation, string $intent, array $result): void
+    private function describeRead(AiConversation $conversation, string $intent, array $result, string $requestId): void
     {
         $summary = $this->readSummary($intent, $result);
-        $this->say($conversation, 'assistant', 'execution_result', $summary, ['kind' => 'read', 'result' => $result]);
+        $this->say($conversation, 'assistant', 'execution_result', $summary, ['kind' => 'read', 'operation' => $intent, 'result' => $result, 'operation_request_id' => $requestId]);
     }
 
-    private function describeResult(AiConversation $conversation, OperationResult $result, bool $reconciled): void
+    private function describeResult(AiConversation $conversation, OperationResult $result, bool $reconciled, string $intent): void
     {
         $short = (string) ($result->data['short_reference'] ?? '');
-        if ($short === '' && ! isset($result->data['booking_id'])) {
+        if (! str_starts_with($intent, 'booking.') || ($short === '' && ! isset($result->data['booking_id']))) {
+            $message = is_string($result->data['message'] ?? null) ? trim($result->data['message']) : '';
             $text = $reconciled
                 ? 'The earlier request had already been saved. I did not run it again.'
-                : 'The business unit confirmed the operation.';
+                : ($message !== '' ? $message : 'The business unit confirmed the operation.');
         } else {
             $text = $reconciled
                 ? 'The earlier request had already been saved. Reference '.$short.'. I did not create a second booking.'
@@ -925,6 +1019,7 @@ final class InstructionPipeline
         }
         $this->say($conversation, 'assistant', 'execution_result', trim($text), [
             'kind' => 'executed',
+            'operation' => $intent,
             'result' => $result->data,
             'reconciled' => $reconciled,
         ]);
