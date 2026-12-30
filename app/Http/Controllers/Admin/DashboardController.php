@@ -59,12 +59,14 @@ class DashboardController extends Controller
         if (in_array($data['tenant_id'], ['general', 'all'], true)) {
             $request->session()->put('selected_tenant_id', 'general');
 
-            return back();
+            // General administration always opens the platform dashboard.
+            return redirect()->route('admin.dashboard');
         }
         $tenant = Tenant::query()->with('connector')->findOrFail($data['tenant_id']);
         $this->access->assertSelectable($request->user('admin'), $tenant);
         $request->session()->put('selected_tenant_id', $tenant->id);
 
-        return back();
+        // Choosing an SBU always opens that unit's overview.
+        return redirect()->route('admin.tenants.show', $tenant);
     }
 }
