@@ -110,7 +110,7 @@ Accounts with `must_change_password` cannot call the mobile API until the passwo
 
 `/admin/workspace` sends typed instructions without a full page reload. The same routes still accept a normal form post.
 
-Replies appear as interactive cards: tables you can sort, filter, and export to CSV, detail cards, dashboards, and approval cards. Click a table row to open its details. See `docs/MCP_CHANNEL.md`.
+Replies appear as interactive cards: tables you can sort, filter, and export to CSV, detail cards, dashboards, and approval cards. Click a table row to open its details. The Android app receives the same cards through `/api/v1/conversations`. See `docs/MCP_CHANNEL.md`.
 
 Voice on the workspace records in the browser, stops after a pause, and uploads the clip to `POST /admin/workspace/{conversation}/audio`. A JSON upload stores and transcribes the recording. It does not run the instruction pipeline. The page then sends the transcript as a normal message, with a short Undo before send. A classic form upload sends the transcript immediately when the speech model returns words. If transcription is empty, the words stay unsent until they are confirmed. Writes still wait for approval.
 

@@ -70,12 +70,7 @@ final class ReplyArtifactBuilder
     {
         try {
             $conversation->loadMissing(['messages', 'operations.approvals', 'operations.steps', 'tenant.operations']);
-            $this->bookingFlow = $conversation->tenant->operations->contains(static fn (TenantOperation $row): bool => str_starts_with((string) $row->operation_name, 'booking.'));
-            $this->catalog = $this->vocabulary->catalog(
-                $conversation->tenant->operations->where('enabled', true)->mapWithKeys(static fn (TenantOperation $row): array => [
-                    $row->operation_name => ['required' => $row->required_fields ?? [], 'read_only' => (bool) $row->read_only, 'description' => (string) $row->description, 'input_schema' => $row->input_schema ?? []],
-                ])->all(),
-            );
+            $this->prepare($conversation);
         } catch (\Throwable $exception) {
             report($exception);
 
@@ -108,6 +103,35 @@ final class ReplyArtifactBuilder
         }
 
         return $artifacts;
+    }
+
+    /**
+     * Read-only shortcuts drawn from the SBU's enabled MCP operations. Reading them never calls the SBU.
+     *
+     * @return list<array{label: string, prompt: string}>
+     */
+    public function startersFor(AiConversation $conversation): array
+    {
+        try {
+            $conversation->loadMissing('tenant.operations');
+            $this->prepare($conversation);
+
+            return $this->starters();
+        } catch (\Throwable $exception) {
+            report($exception);
+
+            return [];
+        }
+    }
+
+    private function prepare(AiConversation $conversation): void
+    {
+        $this->bookingFlow = $conversation->tenant->operations->contains(static fn (TenantOperation $row): bool => str_starts_with((string) $row->operation_name, 'booking.'));
+        $this->catalog = $this->vocabulary->catalog(
+            $conversation->tenant->operations->where('enabled', true)->mapWithKeys(static fn (TenantOperation $row): array => [
+                $row->operation_name => ['required' => $row->required_fields ?? [], 'read_only' => (bool) $row->read_only, 'description' => (string) $row->description, 'input_schema' => $row->input_schema ?? []],
+            ])->all(),
+        );
     }
 
     /**

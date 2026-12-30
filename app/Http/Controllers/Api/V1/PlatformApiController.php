@@ -18,6 +18,7 @@ use App\Services\AccessService;
 use App\Services\AudioIntakeService;
 use App\Services\KnowledgeService;
 use App\Services\LogicService;
+use App\Services\Mobile\MobileChatService;
 use App\Services\Mobile\PlatformPayload;
 use App\Services\ObjectiveChatService;
 use App\Services\ObjectiveService;
@@ -45,6 +46,7 @@ class PlatformApiController extends Controller
         private readonly RuleChatService $rules,
         private readonly ObjectiveService $objectives,
         private readonly ObjectiveChatService $objectiveChat,
+        private readonly MobileChatService $chat,
     ) {}
 
     public function tenants(Request $request): JsonResponse
@@ -82,6 +84,7 @@ class PlatformApiController extends Controller
         $conversation->model_provider = 'deterministic';
         $conversation->model_name = 'Gekko baseline parser';
         $conversation->save();
+        $this->chat->prepare($tenant);
 
         return $this->ok('Conversation created.', ['conversation' => $this->payload->conversation($conversation)], 201);
     }
@@ -90,18 +93,18 @@ class PlatformApiController extends Controller
     {
         $this->guardConversation($request, $conversation);
 
-        return $this->ok('Conversation loaded.', $this->payload->workspace($conversation));
+        return $this->ok('Conversation loaded.', $this->chat->snapshot($conversation, $this->admin($request)));
     }
 
     public function message(MessageRequest $request, AiConversation $conversation): JsonResponse
     {
         $this->guardConversation($request, $conversation, 'ai.chat.use');
         $body = trim($request->string('body')->toString());
-        $fields = array_filter($request->input('fields', []), static fn ($value): bool => $value !== null && $value !== '');
+        $fields = array_filter((array) $request->input('fields', []), static fn ($value): bool => $value !== null && $value !== '');
         $operation = $this->pipeline->handle($conversation, $this->admin($request), $body, $fields);
         $conversation->refresh();
 
-        return $this->ok('Instruction processed.', array_merge($this->payload->workspace($conversation), [
+        return $this->ok('Instruction processed.', array_merge($this->chat->snapshot($conversation, $this->admin($request)), [
             'operation' => $operation->exists ? $this->payload->operation($operation->fresh() ?? $operation, true) : null,
         ]));
     }

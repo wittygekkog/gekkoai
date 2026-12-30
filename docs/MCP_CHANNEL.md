@@ -58,9 +58,11 @@ Workspace chat also discovers operations the first time a ready SBU has none yet
 
 ### Reply cards
 
-The web workspace shows replies as interactive cards: sortable, filterable tables with CSV export, detail cards, dashboards with metrics and charts, clickable choices, and approval cards. `ReplyArtifactBuilder` derives each card from the stored result when the thread loads, so earlier replies get cards too. It hides the same sensitive fields as the plain-text reply. `public/js/reply-artifacts.js` draws the cards and inserts every value as text.
+The web workspace and the Android app show replies as interactive cards: sortable, filterable tables with CSV export, detail cards, dashboards with metrics and charts, clickable choices, and approval cards. `ReplyArtifactBuilder` derives each card from the stored result when the thread loads, so earlier replies get cards too. It hides the same sensitive fields as the plain-text reply. `public/js/reply-artifacts.js` draws the cards and inserts every value as text.
 
-Clicking a row or suggestion sends an ordinary chat message, so the usual permission and approval checks apply. A result that cannot be turned into a card, and every reply in the mobile app, keeps the plain-text answer.
+`GET /api/v1/conversations/{id}` and `POST /api/v1/conversations/{id}/messages` return the same cards in `messages[].artifact`. The Android app draws them with native views. `MobileChatService` adds a `channel` block (connector mode and status, read-only starter shortcuts, and which actions to show) and `latest_operation.field_inputs` for follow-up forms. Only the 60 newest cards in a thread are sent to the app. Starting a conversation from the app discovers the SBU's operations when it has none; reading a conversation never contacts the SBU. `PlatformPayload` removes credential-like keys from stored results before they leave the server.
+
+Clicking a row or suggestion sends an ordinary chat message, so the usual permission and approval checks apply. A result that cannot be turned into a card keeps the plain-text answer.
 
 ## Catalog aliases
 

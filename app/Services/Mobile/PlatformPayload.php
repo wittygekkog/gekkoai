@@ -27,6 +27,10 @@ use Illuminate\Support\Facades\Storage;
  */
 final class PlatformPayload
 {
+    /** Keys in an MCP result that hold credentials or personal identifiers. */
+    private const SECRET_KEY = '/(password|passwd|secret|credential|api[_-]?key|private[_-]?key|access[_-]?key|passport|remember[_-]?token)'
+        .'|(^|[_-])(token|otp|salt|authorization|cookie)($|[_-])|token$|(^|[_-])hash$|^ip_address$/i';
+
     public function __construct(private readonly AccessService $access) {}
 
     /**
@@ -92,13 +96,20 @@ final class PlatformPayload
      */
     public function message(AiMessage $message): array
     {
+        $content = $message->structured_content;
+        foreach (['result', 'availability', 'quote'] as $key) {
+            if (is_array($content) && isset($content[$key])) {
+                $content[$key] = $this->withoutSecrets($content[$key]);
+            }
+        }
+
         return [
             'id' => $message->id,
             'conversation_id' => $message->conversation_id,
             'role' => $message->role,
             'message_type' => $message->message_type,
             'content' => $message->content,
-            'structured_content' => $message->structured_content,
+            'structured_content' => $content,
             'created_at' => $message->created_at?->toIso8601String(),
         ];
     }
@@ -138,7 +149,7 @@ final class PlatformPayload
                 'id' => $execution->id,
                 'status' => $execution->status,
                 'error_code' => $execution->error_code,
-                'data' => is_array($execution->response_data) ? ($execution->response_data['data'] ?? $execution->response_data) : null,
+                'data' => is_array($execution->response_data) ? $this->withoutSecrets($execution->response_data['data'] ?? $execution->response_data) : null,
                 'executed_at' => $execution->executed_at?->toIso8601String(),
             ])->values(),
         ];
@@ -147,7 +158,7 @@ final class PlatformPayload
                 'step_number' => $step->step_number,
                 'operation_name' => $step->operation_name,
                 'status' => $step->status,
-                'result' => $step->result,
+                'result' => $this->withoutSecrets($step->result),
             ])->values();
         }
 
@@ -394,6 +405,25 @@ final class PlatformPayload
             'last_health_check_at' => $connector->last_health_check_at?->toIso8601String(),
             'last_health_message' => $connector->last_health_message,
         ];
+    }
+
+    /**
+     * Remove credential-like keys at every depth of a stored MCP result.
+     */
+    private function withoutSecrets(mixed $value): mixed
+    {
+        if (! is_array($value)) {
+            return $value;
+        }
+        foreach ($value as $key => $item) {
+            if (is_string($key) && preg_match(self::SECRET_KEY, $key) === 1) {
+                unset($value[$key]);
+            } else {
+                $value[$key] = $this->withoutSecrets($item);
+            }
+        }
+
+        return $value;
     }
 
     private function publicUrl(mixed $path): ?string
